@@ -1,8 +1,6 @@
 node_modules/
 out/
-release/
-release2/
-release3/
+release*/
 vibe_images/
 handoff/
 .tmp-*

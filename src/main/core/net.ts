@@ -6,7 +6,7 @@ import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { hashFile, linkFromCache, storeInCache } from './contentCache'
 
-export const USER_AGENT = 'CyanCraftLauncher/0.2.1'
+export const USER_AGENT = 'CyanCraftLauncher/0.2.2'
 const JSON_TIMEOUT = 30_000
 const FILE_TIMEOUT = 5 * 60_000
 const STALL_TIMEOUT = 20_000

@@ -50,7 +50,8 @@ export function getCacheDir(): string {
 }
 
 export function getDefaultGameDir(): string {
-  return join(app.getPath('appData'), '.minecraft')
+  if (!app.isPackaged) return join(app.getPath('appData'), '.minecraft')
+  return join(getConfigDir(), 'minecraft')
 }
 
 export function defaultSettings(): LauncherSettings {

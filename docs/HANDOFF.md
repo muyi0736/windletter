@@ -1,7 +1,7 @@
 # 青川启动器 · 开发交接文档
 
 最后更新：2026-10-23  
-项目版本：0.2.1  
+项目版本：0.2.2  
 交接形态：源码 + Windows 安装包 + 本说明  
 适用平台：Windows 10/11 x64
 
@@ -42,7 +42,7 @@ node node_modules/electron/install.js
 5. 回到「启动」→ 选择实例 → 启动游戏；标题栏终端可查看实时日志。
 
 如果只是要体验，不打算开发，可直接运行交付目录里的
-`CyanCraft-Launcher-0.2.1-setup.exe`。
+`CyanCraft-Launcher-0.2.2-setup.exe`。
 
 ### 三个最重要的目录
 
@@ -252,7 +252,7 @@ docs/                 交接与维护文档
 - 本地导入：`instances:import-file` 打开文件选择器 → `modpacks.ts::importModpack()`。
 - 在线安装：`instances:install-modrinth` → `modrinth.ts::pickModpackVersion()` 选择最新稳定版 → 下载 `.mrpack` → `importModpack()`。
 - 安装顺序：解析索引 → 安装原版 → 安装加载器 profile 与运行库 → 下载模组文件（SHA1 校验）→ 解压 `overrides/` 与 `client-overrides/` → 写入 `instance.json`。
-- 实例目录：`%APPDATA%\CyanCraftLauncher\instances\<id>\instance.json` 与 `minecraft/`。
+- 实例目录：`<数据目录>\instances\<id>\instance.json` 与 `minecraft/`。
 - 共享内容：原版 `versions/<id>`、`libraries`、`assets`、Java runtime。一个整合包实例的模组/配置/存档不会影响另一个实例。
 - 加载器 profile 也写入共享 `versions/`；UI 会隐藏被实例引用的加载器 profile，避免版本列表重复。
 
@@ -274,12 +274,14 @@ docs/                 交接与维护文档
 
 | 数据 | 路径 |
 | --- | --- |
-| 启动器配置、账户令牌 | `%APPDATA%\CyanCraftLauncher\config.json` |
-| 缓存（版本清单等） | `%APPDATA%\CyanCraftLauncher\cache\` |
-| 启动日志 | `%APPDATA%\CyanCraftLauncher\logs\` |
-| Java 运行时 | `%APPDATA%\CyanCraftLauncher\runtime\` |
-| 整合包实例 | `%APPDATA%\CyanCraftLauncher\instances\` |
-| 游戏目录（共享资源） | 默认 `%APPDATA%\.minecraft`，可在设置中修改 |
+| 启动器配置、账户令牌 | `<数据目录>\config.json` |
+| 缓存（版本清单等） | `<数据目录>\cache\` |
+| 启动日志 | `<数据目录>\logs\` |
+| Java 运行时 | `<数据目录>\runtime\` |
+| 整合包实例 | `<数据目录>\instances\` |
+| 游戏目录（共享资源） | 默认 `<数据目录>\minecraft`，可在设置中修改 |
+
+安装版的数据目录跟随安装盘：`join(dirname(process.execPath), '..', 'CyanCraftLauncherData')`。例如程序在 `D:\启动器测试\cyancraft-launcher`，数据在 `D:\启动器测试\CyanCraftLauncherData`。可用 `CYAN_DATA_DIR` 覆盖；源码开发模式仍使用 `%APPDATA%\CyanCraftLauncher`。
 
 ### 新设备不会自动带走
 
@@ -384,7 +386,7 @@ docs/                 交接与维护文档
 | 新增页面 | `PageKey` → `TitleBar` 导航 → `App.tsx` → 新页面 + CSS |
 | 调整下载源 | `core/source.ts`、`core/mojang.ts`、`network` 相关 |
 | 调整下载缓存/续传 | `core/contentCache.ts`、`core/net.ts` |
-| 清理内容缓存 | 删除 `%APPDATA%\CyanCraftLauncher\cache\objects` |
+| 清理内容缓存 | 删除 `<数据目录>\cache\objects` |
 | 调整启动参数 | `core/version.ts::buildLaunchCommand()` |
 | 改启动状态/日志 | `core/launcher.ts` + `store.ts::wireEvents()` |
 | 改 Java 匹配 | `core/java.ts` + `selectJavaRuntime()` |

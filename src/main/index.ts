@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, shell } from 'electron'
 import { existsSync, promises as fs } from 'node:fs'
 import os from 'node:os'
-import { basename, isAbsolute, join, normalize, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, normalize, parse, resolve } from 'node:path'
 import type {
   DownloadSource,
   FileFilter,
@@ -64,7 +64,18 @@ import {
 import { resolveVersion } from './core/version'
 
 app.setName('青川启动器')
-app.setPath('userData', join(app.getPath('appData'), 'CyanCraftLauncher'))
+
+function resolveDataRoot(): string {
+  const override = process.env.CYAN_DATA_DIR?.trim()
+  if (override) return resolve(override)
+  if (app.isPackaged) {
+    // 数据目录跟随安装盘，默认放在安装目录旁边，避免占用系统盘。
+    return join(dirname(process.execPath), '..', 'CyanCraftLauncherData')
+  }
+  return join(app.getPath('appData'), 'CyanCraftLauncher')
+}
+
+app.setPath('userData', resolveDataRoot())
 app.setAppUserModelId('com.cyancraft.launcher')
 
 let mainWindow: BrowserWindow | null = null

@@ -1,6 +1,6 @@
 # 青川启动器
 
-CyanCraft Launcher 0.2.1 —— 一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
+CyanCraft Launcher 0.2.2 —— 一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
 
 界面与视觉资产均为本项目原创，包含自定义标题栏、版本卡片、悬浮任务队列、日志控制台，以及浅色/深色主题和四套主题色。
 
@@ -27,7 +27,9 @@ CyanCraft Launcher 0.2.1 —— 一个受 PCL2 易用体验启发的 Minecraft J
 - 为每个实例单独启动、打开目录或删除；
 - 在首页的「我的整合包」和版本选择器中切换实例。
 
-实例目录位于 `%APPDATA%\CyanCraftLauncher\instances\<id>\`，其中 `minecraft/` 是该实例的游戏目录。原版文件、运行库、资源与 Java 运行时继续共享全局游戏目录，避免重复下载。
+实例目录位于 `<数据目录>\instances\<id>\`，其中 `minecraft/` 是该实例的游戏目录。原版文件、运行库、资源与 Java 运行时继续共享全局游戏目录，避免重复下载。
+
+安装版默认把数据目录放在安装目录旁边：`<安装目录>\..\CyanCraftLauncherData`。例如安装在 `D:\启动器测试\cyancraft-launcher` 时，数据目录是 `D:\启动器测试\CyanCraftLauncherData`，游戏目录是其中的 `minecraft\`。可用环境变量 `CYAN_DATA_DIR` 覆盖数据目录。
 
 当前限制：
 
@@ -94,7 +96,7 @@ npm run dist
 ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" npm run dist
 ```
 
-当前安装包输出：`release/CyanCraft-Launcher-0.2.1-setup.exe`。
+当前安装包输出：`release/CyanCraft-Launcher-0.2.2-setup.exe`。
 
 ## 微软正版登录配置
 
@@ -120,13 +122,15 @@ BMCLAPI 目前不托管 Java 运行时的对象文件，因此 Java 运行时会
 
 | 内容 | 默认位置 |
 | --- | --- |
-| 启动器配置、账户、日志 | `%APPDATA%\CyanCraftLauncher` |
-| 游戏目录 | `%APPDATA%\.minecraft`（可在设置中修改） |
-| 整合包实例 | `%APPDATA%\CyanCraftLauncher\instances\<id>` |
-| Java 运行时 | `%APPDATA%\CyanCraftLauncher\runtime` |
-| 版本元数据缓存 | `%APPDATA%\CyanCraftLauncher\cache` |
-| 下载内容缓存（SHA1） | `%APPDATA%\CyanCraftLauncher\cache\objects` |
-| 启动日志 | `%APPDATA%\CyanCraftLauncher\logs` |
+| 启动器配置、账户、日志 | `<数据目录>`（安装目录旁边的 `CyanCraftLauncherData`） |
+| 游戏目录 | `<数据目录>\minecraft`（可在设置中修改） |
+| 整合包实例 | `<数据目录>\instances\<id>` |
+| Java 运行时 | `<数据目录>\runtime` |
+| 版本元数据缓存 | `<数据目录>\cache` |
+| 下载内容缓存（SHA1） | `<数据目录>\cache\objects` |
+| 启动日志 | `<数据目录>\logs` |
+
+源码开发模式默认仍使用 `%APPDATA%\CyanCraftLauncher`，避免污染项目目录。
 
 ## 项目结构
 
