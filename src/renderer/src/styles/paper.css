@@ -2348,20 +2348,24 @@ input[type="password"] {
   animation: splash-draw 1.15s cubic-bezier(0.22, 0.8, 0.22, 1) forwards;
 }
 
-.splash-path--top {
+.splash-path--moon {
   animation-delay: 0.08s;
 }
 
-.splash-path--left {
-  animation-delay: 0.3s;
+.splash-path--wind {
+  stroke: var(--accent);
+  animation-delay: 0.38s;
 }
 
-.splash-path--right {
-  animation-delay: 0.42s;
+.splash-path--wind-2 {
+  stroke: var(--text-3);
+  animation-delay: 0.6s;
 }
 
-.splash-path--inner {
-  animation-delay: 0.62s;
+.splash-seal {
+  fill: #c98a63;
+  opacity: 0;
+  animation: splash-fade 0.5s 0.95s ease forwards;
 }
 
 .splash-kicker {
@@ -2376,13 +2380,13 @@ input[type="password"] {
 
 .splash-wordmark {
   display: flex;
-  gap: 0.06em;
-  margin: 13px 0 9px;
+  gap: 0.12em;
+  margin: 13px 0 10px;
   font-family: var(--font-display);
-  font-size: clamp(32px, 4.2vw, 44px);
+  font-size: clamp(36px, 4.8vw, 52px);
   font-weight: 600;
   line-height: 1;
-  letter-spacing: -0.065em;
+  letter-spacing: -0.04em;
 }
 
 .splash-wordmark span {
@@ -2393,11 +2397,11 @@ input[type="password"] {
 }
 
 .splash-sub {
-  font-family: var(--font-mono);
-  font-size: 7.5px;
+  font-family: var(--font-sans);
+  font-size: 10px;
   font-weight: 500;
-  letter-spacing: 0.18em;
-  color: var(--text-3);
+  letter-spacing: 0.3em;
+  color: var(--text-2);
   opacity: 0;
   animation: splash-fade 0.55s 0.58s ease forwards;
 }

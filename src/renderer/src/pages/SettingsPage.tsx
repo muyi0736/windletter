@@ -233,7 +233,7 @@ export function SettingsPage() {
             <Wrench size={14} />
             设置
           </span>
-          <h1>让青川更适合你</h1>
+          <h1>把风信调成你的样子</h1>
           <p>调整启动参数、Java 环境、下载策略与界面外观，所有更改会立即保存在本机。</p>
         </div>
         <div className="settings-head-badge">
@@ -259,8 +259,8 @@ export function SettingsPage() {
             )
           })}
           <div className="settings-nav-foot">
-            <span>青川启动器</span>
-            <small>v{appInfo?.version ?? '0.3.1'}</small>
+            <span>风信启动器</span>
+            <small>v{appInfo?.version ?? '0.4.0'}</small>
           </div>
         </nav>
 

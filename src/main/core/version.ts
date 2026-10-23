@@ -333,7 +333,7 @@ export function buildLaunchCommand(options: BuildCommandOptions): BuiltCommand {
     user_type: account.type,
     version_type: json.type ?? 'release',
     natives_directory: nativesDir,
-    launcher_name: 'CyanCraft',
+    launcher_name: 'Windletter',
     launcher_version: launcherVersion,
     classpath,
     classpath_separator: ';',
@@ -359,7 +359,7 @@ export function buildLaunchCommand(options: BuildCommandOptions): BuiltCommand {
   }
   if (json.arguments?.jvm) {
     defaultJvmArgs.push(
-      '-Dminecraft.launcher.brand=CyanCraft',
+      '-Dminecraft.launcher.brand=Windletter',
       `-Dminecraft.launcher.version=${launcherVersion}`
     )
   }

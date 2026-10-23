@@ -217,7 +217,7 @@ export function InstancesPage() {
               <EmptyState
                 icon={<Boxes size={26} />}
                 title="还没有整合包实例"
-                description="导入一个 .mrpack，或去 Modrinth 挑一个现成的整合包。青川会补齐原版、加载器与模组文件。"
+                description="导入一个 .mrpack，或去 Modrinth 挑一个现成的整合包。风信会补齐原版、加载器与模组文件。"
                 action={
                   <div className="picker-empty-actions">
                     <button

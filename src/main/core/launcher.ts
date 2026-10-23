@@ -19,7 +19,7 @@ import {
 import { isRuleAllowed } from './rules'
 
 const MAX_LOG_LINES = 4000
-const APP_VERSION = '0.3.1'
+const APP_VERSION = '0.4.0'
 
 interface LauncherEvents {
   onState: (state: LaunchState) => void
@@ -221,8 +221,8 @@ export async function launchGame(versionId: string, instanceId?: string): Promis
     log(
       'system',
       instance
-        ? `青川启动器 ${APP_VERSION} 正在启动整合包「${instance.name}」（Minecraft ${instance.gameVersion}）`
-        : `青川启动器 ${APP_VERSION} 正在启动 Minecraft ${versionId}`
+        ? `风信启动器 ${APP_VERSION} 正在启动整合包「${instance.name}」（Minecraft ${instance.gameVersion}）`
+        : `风信启动器 ${APP_VERSION} 正在启动 Minecraft ${versionId}`
     )
     if (instance) log('system', `加载器：${instance.loader === 'vanilla' ? '原版' : instance.loader}`)
 

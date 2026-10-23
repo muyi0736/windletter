@@ -147,25 +147,37 @@ export function Avatar({
 }
 
 export function Logo({ size = 32 }: { size?: number }) {
-  const uid = useId().replace(/:/g, '')
   return (
     <svg className="brand-logo" width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
-      <defs>
-        <linearGradient id={`logo-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#4d8578" />
-          <stop offset="100%" stopColor="#1c453d" />
-        </linearGradient>
-        <linearGradient id={`logo-face-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#fbf8f0" />
-          <stop offset="100%" stopColor="#d8e4dd" />
-        </linearGradient>
-      </defs>
-      <rect width="40" height="40" rx="8" fill={`url(#logo-bg-${uid})`} />
-      <path d="M20 6.5 31.5 13v13L20 32.5 8.5 26V13Z" fill="rgba(255,255,255,0.10)" />
-      <path d="M20 7 31 13.2 20 19.4 9 13.2Z" fill={`url(#logo-face-${uid})`} opacity="0.96" />
-      <path d="M20 19.4 31 13.2v12.4L20 32Z" fill="#a9c9bf" opacity="0.88" />
-      <path d="M20 19.4 9 13.2v12.4L20 32Z" fill="#72a295" opacity="0.96" />
-      <path d="M20 12.3 26 15.5 20 18.8 14 15.5Z" fill="rgba(255,255,255,0.30)" />
+      <rect width="40" height="40" rx="8" fill="#1a1d19" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="39"
+        height="39"
+        rx="7.5"
+        fill="none"
+        stroke="rgba(244,240,230,0.14)"
+        strokeWidth="0.6"
+      />
+      <circle cx="21" cy="20.5" r="11" fill="#f4f0e6" />
+      <circle cx="25.2" cy="16.2" r="10.2" fill="#1a1d19" />
+      <path
+        d="M7.5 29c5-2.4 9.5-1.3 13.2 1.2s7.6 2 11.8-1.4"
+        fill="none"
+        stroke="#7fb9aa"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M11 34c3.5-1.5 6.4-.8 9 .7"
+        fill="none"
+        stroke="#f4f0e6"
+        strokeOpacity="0.32"
+        strokeWidth="0.8"
+        strokeLinecap="round"
+      />
+      <circle cx="31.6" cy="9.8" r="1.25" fill="#c98a63" />
     </svg>
   )
 }

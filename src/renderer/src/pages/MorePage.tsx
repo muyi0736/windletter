@@ -60,10 +60,10 @@ export function MorePage() {
             更多
           </span>
           <h1>工具、日志与关于</h1>
-          <p>快速打开运行文件，查看启动环境，或者了解更多关于青川的信息。</p>
+          <p>快速打开运行文件，查看启动环境，或者了解更多关于风信的信息。</p>
         </div>
         <Badge tone="neutral" className="more-version-badge">
-          青川启动器 v{appInfo?.version ?? '0.3.1'}
+          风信启动器 v{appInfo?.version ?? '0.4.0'}
         </Badge>
       </header>
 
@@ -73,13 +73,13 @@ export function MorePage() {
             <div className="more-about-head">
               <Logo size={54} />
               <div>
-                <h2>青川启动器</h2>
-                <span>CyanCraft Launcher</span>
+                <h2>风信启动器</h2>
+                <span>WINDLETTER</span>
               </div>
-              <Badge tone="accent">v{appInfo?.version ?? '0.3.1'}</Badge>
+              <Badge tone="accent">v{appInfo?.version ?? '0.4.0'}</Badge>
             </div>
             <p className="more-about-text">
-              一个专注于原版与整合包的 Minecraft 启动器。用现代桌面技术实现版本管理、实例隔离、文件补全、Java
+              风有信，月无边。一个专注于原版与整合包的 Minecraft 启动器，用现代桌面技术实现版本管理、实例隔离、文件补全、Java
               自动准备与多账户登录，界面灵感来自 PCL2 的易用体验。
             </p>
             <div className="more-feature-chips">

@@ -1,7 +1,7 @@
-# 青川启动器 · 开发交接文档
+# 风信启动器 · 开发交接文档
 
 最后更新：2026-10-23  
-项目版本：0.3.1  
+项目版本：0.4.0  
 交接形态：源码 + Windows 安装包 + 本说明  
 适用平台：Windows 10/11 x64
 
@@ -42,7 +42,7 @@ node node_modules/electron/install.js
 5. 回到「启动」→ 选择实例 → 启动游戏；标题栏终端可查看实时日志。
 
 如果只是要体验，不打算开发，可直接运行交付目录里的
-`CyanCraft-Launcher-0.3.1-setup.exe`。
+`Windletter-Launcher-0.4.0-setup.exe`。
 
 ### 三个最重要的目录
 
@@ -148,7 +148,7 @@ npm run dist
 
 ```powershell
 npx electron-builder --win nsis `
-  --config.directories.output="C:/Temp/cyancraft-dist" `
+  --config.directories.output="C:/Temp/windletter-dist" `
   --config.electronDist="C:/path/to/project/node_modules/electron/dist"
 ```
 
@@ -292,7 +292,7 @@ docs/                 交接与维护文档
 | 整合包实例 | `<数据目录>\instances\` |
 | 游戏目录（共享资源） | 默认 `<数据目录>\minecraft`，可在设置中修改 |
 
-安装版的数据目录跟随安装盘：`join(dirname(process.execPath), '..', 'CyanCraftLauncherData')`。例如程序在 `D:\启动器测试\cyancraft-launcher`，数据在 `D:\启动器测试\CyanCraftLauncherData`。可用 `CYAN_DATA_DIR` 覆盖；源码开发模式仍使用 `%APPDATA%\CyanCraftLauncher`。
+安装版的数据目录跟随安装盘：`join(dirname(process.execPath), '..', 'WindletterData')`。例如程序在 `D:\启动器测试\windletter-launcher`，数据在 `D:\启动器测试\WindletterData`。可用 `WINDLETTER_DATA_DIR` 覆盖；源码开发模式仍使用 `%APPDATA%\Windletter`。
 
 ### 新设备不会自动带走
 

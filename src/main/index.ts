@@ -63,20 +63,21 @@ import {
 } from './core/versions'
 import { resolveVersion } from './core/version'
 
-app.setName('青川启动器')
+app.setName('风信启动器')
 
 function resolveDataRoot(): string {
-  const override = process.env.CYAN_DATA_DIR?.trim()
+  const override =
+    process.env.WINDLETTER_DATA_DIR?.trim() || process.env.CYAN_DATA_DIR?.trim()
   if (override) return resolve(override)
   if (app.isPackaged) {
     // 数据目录跟随安装盘，默认放在安装目录旁边，避免占用系统盘。
-    return join(dirname(process.execPath), '..', 'CyanCraftLauncherData')
+    return join(dirname(process.execPath), '..', 'WindletterData')
   }
-  return join(app.getPath('appData'), 'CyanCraftLauncher')
+  return join(app.getPath('appData'), 'Windletter')
 }
 
 app.setPath('userData', resolveDataRoot())
-app.setAppUserModelId('com.cyancraft.launcher')
+app.setAppUserModelId('com.windletter.launcher')
 
 let mainWindow: BrowserWindow | null = null
 let allowClose = false
@@ -155,7 +156,7 @@ function registerIpc(): void {
   ipcMain.handle('app:info', () => {
     const settings = getSettings()
     return {
-      name: '青川启动器',
+      name: '风信启动器',
       version: app.getVersion(),
       electron: process.versions.electron,
       chrome: process.versions.chrome,
@@ -374,7 +375,7 @@ function registerIpc(): void {
           percent: 1,
           detail: { current: 0, total: 0, bytesDone: 0, bytesTotal: 0, speed: 0 }
         })
-        const tempDir = join(app.getPath('temp'), 'cyancraft-modpacks')
+        const tempDir = join(app.getPath('temp'), 'windletter-modpacks')
         let downloaded = 0
         const archivePath = await downloadModpackArchive(
           selection,

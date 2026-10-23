@@ -54,8 +54,8 @@ export function TitleBar() {
       <div className="titlebar-brand">
         <Logo size={30} />
         <div className="brand-text">
-          <strong>青川启动器</strong>
-          <span>CyanCraft</span>
+          <strong>风信启动器</strong>
+          <span>WINDLETTER</span>
         </div>
       </div>
 
