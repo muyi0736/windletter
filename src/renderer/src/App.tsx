@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { useLauncher } from './store'
 import { TitleBar } from './components/TitleBar'
@@ -7,8 +7,8 @@ import { TaskDock } from './components/TaskDock'
 import { ConsoleDrawer } from './components/ConsoleDrawer'
 import { AccountModal } from './components/AccountModal'
 import { VersionPicker } from './components/VersionPicker'
+import { SplashScreen } from './components/SplashScreen'
 import { Logo } from './components/visuals'
-import { Spinner } from './components/ui'
 import { HomePage } from './pages/HomePage'
 import { InstancesPage } from './pages/InstancesPage'
 import { DownloadsPage } from './pages/DownloadsPage'
@@ -39,13 +39,43 @@ export default function App() {
   const theme = useLauncher((state) => state.settings?.theme)
   const accent = useLauncher((state) => state.settings?.accent)
   const consoleOpen = useLauncher((state) => state.consoleOpen)
+  const [minimumElapsed, setMinimumElapsed] = useState(false)
+  const [splashLeaving, setSplashLeaving] = useState(false)
+  const [splashDone, setSplashDone] = useState(false)
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
   useEffect(() => {
     void initialize()
   }, [initialize])
 
   useEffect(() => {
+    const timer = setTimeout(() => setMinimumElapsed(true), reduceMotion ? 220 : 900)
+    return () => clearTimeout(timer)
+  }, [reduceMotion])
+
+  const splashReady = booted && minimumElapsed
+
+  useEffect(() => {
+    if (!splashReady || splashDone) return
+    const hold = setTimeout(() => setSplashLeaving(true), reduceMotion ? 80 : 280)
+    const finish = setTimeout(() => setSplashDone(true), reduceMotion ? 260 : 880)
+    return () => {
+      clearTimeout(hold)
+      clearTimeout(finish)
+    }
+  }, [splashReady, splashDone, reduceMotion])
+
+  useEffect(() => {
+    if (!bootError) return
+    setSplashLeaving(true)
+    setSplashDone(true)
+  }, [bootError])
+
+  const showSplash = !splashDone && !bootError
+
+  useEffect(() => {
     const media = window.matchMedia('(prefers-color-scheme: dark)')
+    if (theme) localStorage.setItem('ccl-theme', theme)
     const apply = () => {
       const dark = theme === 'dark' || ((!theme || theme === 'system') && media.matches)
       document.documentElement.dataset.theme = dark ? 'dark' : 'light'
@@ -60,53 +90,50 @@ export default function App() {
   }, [theme])
 
   useEffect(() => {
-    document.documentElement.dataset.accent = accent ?? 'cyan'
+    const next = accent ?? 'cyan'
+    localStorage.setItem('ccl-accent', next)
+    document.documentElement.dataset.accent = next
   }, [accent])
 
   return (
     <div className={`app-shell ${consoleOpen ? 'console-open' : ''}`}>
-      <TitleBar />
-
-      {!booted ? (
-        <main className="boot-screen">
-          <div className="boot-brand">
-            <Logo size={68} />
-            <div>
-              <h1>青川启动器</h1>
-              <p>CyanCraft Launcher</p>
-            </div>
-          </div>
-          <div className="boot-status">
-            <Spinner size={16} />
-            正在读取本机配置与账户信息…
-          </div>
-          <div className="boot-orbit" aria-hidden="true" />
-        </main>
-      ) : bootError ? (
-        <main className="boot-screen boot-screen--error">
-          <div className="boot-error-card">
-            <Logo size={46} />
-            <h2>启动器初始化失败</h2>
-            <p>{bootError}</p>
-            <button type="button" className="button button--primary" onClick={() => window.location.reload()}>
-              <RefreshCw size={15} />
-              重新加载
-            </button>
-          </div>
-        </main>
+      {showSplash ? (
+        <SplashScreen leaving={splashLeaving} ready={splashReady} />
       ) : (
-        <main className="app-main">
-          <div className="page-transition" key={page}>
-            <CurrentPage />
-          </div>
-        </main>
-      )}
+        <>
+          <TitleBar />
 
-      <TaskDock />
-      <ConsoleDrawer />
-      <AccountModal />
-      <VersionPicker />
-      <ToastStack />
+          {bootError ? (
+            <main className="boot-screen boot-screen--error">
+              <div className="boot-error-card">
+                <Logo size={46} />
+                <h2>启动器初始化失败</h2>
+                <p>{bootError}</p>
+                <button
+                  type="button"
+                  className="button button--primary"
+                  onClick={() => window.location.reload()}
+                >
+                  <RefreshCw size={15} />
+                  重新加载
+                </button>
+              </div>
+            </main>
+          ) : (
+            <main className="app-main">
+              <div className="page-transition" key={page}>
+                <CurrentPage />
+              </div>
+            </main>
+          )}
+
+          <TaskDock />
+          <ConsoleDrawer />
+          <AccountModal />
+          <VersionPicker />
+          <ToastStack />
+        </>
+      )}
     </div>
   )
 }

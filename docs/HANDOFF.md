@@ -1,7 +1,7 @@
 # 青川启动器 · 开发交接文档
 
 最后更新：2026-10-23  
-项目版本：0.3.0  
+项目版本：0.3.1  
 交接形态：源码 + Windows 安装包 + 本说明  
 适用平台：Windows 10/11 x64
 
@@ -42,7 +42,7 @@ node node_modules/electron/install.js
 5. 回到「启动」→ 选择实例 → 启动游戏；标题栏终端可查看实时日志。
 
 如果只是要体验，不打算开发，可直接运行交付目录里的
-`CyanCraft-Launcher-0.3.0-setup.exe`。
+`CyanCraft-Launcher-0.3.1-setup.exe`。
 
 ### 三个最重要的目录
 
@@ -223,6 +223,8 @@ docs/                 交接与维护文档
 - 令牌集中在 `styles/paper.css` 的 `:root` 与 `[data-theme="dark"]`；四套主题色映射为低饱和的青/蓝/绿/陶土。
 - 字体：`Segoe UI Variable` 做界面，`Cascadia Mono` 做 8–9px 的标签、计数和路径；标题使用 display 字体与更紧的字距。
 - 主操作使用墨色/骨白实底，行级操作使用 hairline 描边；卡片圆角 8–10px，主面板 16px。
+- 启动动画在 `components/SplashScreen.tsx` + `paper.css` 的 `.splash` 段：线稿方块、逐字字标、扫描进度线；最短展示 900ms，完成后淡出。`prefers-reduced-motion` 下跳过描边与逐字动画并缩短等待。
+- 上次主题/主题色缓存在 `localStorage`（`ccl-theme` / `ccl-accent`），用于在配置读取前决定启动动画首帧，避免明暗闪烁。
 - 新页面优先复用 `.card`、`.button`、`.text-input`、`.badge`，避免重新引入旧的渐变和 glow 样式。
 
 ### IPC 契约

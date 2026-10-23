@@ -2265,8 +2265,327 @@ input[type="password"] {
 }
 
 /* ============================================================
-   Boot
+   Splash / boot
    ============================================================ */
+.splash {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  -webkit-app-region: drag;
+  opacity: 1;
+  transition:
+    opacity 0.55s ease,
+    transform 0.55s ease;
+}
+
+.splash::before {
+  content: "";
+  position: absolute;
+  inset: -12%;
+  background-image:
+    linear-gradient(var(--border) 1px, transparent 1px),
+    linear-gradient(90deg, var(--border) 1px, transparent 1px);
+  background-size: 72px 72px;
+  opacity: 0.4;
+  mask-image: radial-gradient(ellipse at center, #000 0%, transparent 68%);
+  pointer-events: none;
+}
+
+.splash::after {
+  content: "";
+  position: absolute;
+  width: min(54vw, 500px);
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  opacity: 0.55;
+  transform: scale(0.94);
+  animation: splash-ring 1.4s cubic-bezier(0.22, 0.8, 0.22, 1) both;
+  pointer-events: none;
+}
+
+.splash.is-leaving {
+  opacity: 0;
+  transform: translateY(-8px);
+  pointer-events: none;
+}
+
+.splash-center {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.splash-mark {
+  width: 112px;
+  height: 112px;
+  margin-bottom: 24px;
+  color: var(--text);
+  opacity: 0;
+  animation: splash-mark-in 0.65s 0.08s ease forwards;
+}
+
+.splash-mark svg {
+  overflow: visible;
+}
+
+.splash-path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 260;
+  stroke-dashoffset: 260;
+  animation: splash-draw 1.15s cubic-bezier(0.22, 0.8, 0.22, 1) forwards;
+}
+
+.splash-path--top {
+  animation-delay: 0.08s;
+}
+
+.splash-path--left {
+  animation-delay: 0.3s;
+}
+
+.splash-path--right {
+  animation-delay: 0.42s;
+}
+
+.splash-path--inner {
+  animation-delay: 0.62s;
+}
+
+.splash-kicker {
+  font-family: var(--font-mono);
+  font-size: 8px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  color: var(--text-3);
+  opacity: 0;
+  animation: splash-fade 0.55s 0.32s ease forwards;
+}
+
+.splash-wordmark {
+  display: flex;
+  gap: 0.06em;
+  margin: 13px 0 9px;
+  font-family: var(--font-display);
+  font-size: clamp(32px, 4.2vw, 44px);
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.065em;
+}
+
+.splash-wordmark span {
+  display: inline-block;
+  opacity: 0;
+  transform: translateY(0.55em);
+  animation: splash-letter 0.7s cubic-bezier(0.22, 0.8, 0.22, 1) forwards;
+}
+
+.splash-sub {
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  color: var(--text-3);
+  opacity: 0;
+  animation: splash-fade 0.55s 0.58s ease forwards;
+}
+
+.splash-progress {
+  position: relative;
+  width: 224px;
+  height: 1px;
+  margin-top: 34px;
+  overflow: hidden;
+  background: var(--border);
+}
+
+.splash-progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -42%;
+  width: 42%;
+  height: 100%;
+  background: var(--accent);
+  opacity: 0.9;
+  animation: splash-scan 1.35s ease-in-out infinite;
+}
+
+.splash-progress-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--text);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.68s cubic-bezier(0.22, 0.8, 0.22, 1);
+}
+
+.splash.is-ready .splash-progress-fill {
+  transform: scaleX(1);
+}
+
+.splash.is-ready .splash-progress::after {
+  opacity: 0;
+}
+
+.splash-status {
+  min-height: 13px;
+  margin-top: 12px;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--text-3);
+  opacity: 0;
+  animation: splash-fade 0.55s 0.7s ease forwards;
+}
+
+.splash-foot {
+  position: absolute;
+  bottom: 24px;
+  z-index: 1;
+  font-family: var(--font-mono);
+  font-size: 7px;
+  letter-spacing: 0.16em;
+  color: var(--text-3);
+}
+
+.splash-foot--left {
+  left: 30px;
+}
+
+.splash-foot--right {
+  right: 30px;
+}
+
+@keyframes splash-draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes splash-mark-in {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes splash-letter {
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes splash-fade {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes splash-scan {
+  0% {
+    transform: translateX(0);
+  }
+  55% {
+    transform: translateX(240%);
+  }
+  100% {
+    transform: translateX(240%);
+  }
+}
+
+@keyframes splash-ring {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+  to {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+}
+
+.titlebar {
+  animation: chrome-in 0.4s ease both;
+}
+
+.app-main {
+  animation: app-in 0.5s ease both;
+}
+
+@keyframes chrome-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes app-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .splash,
+  .splash.is-leaving {
+    transition: none;
+  }
+
+  .splash::after,
+  .splash-mark,
+  .splash-kicker,
+  .splash-sub,
+  .splash-status,
+  .splash-wordmark span {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  .splash-path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+
+  .splash-progress::after {
+    display: none;
+  }
+
+  .splash-progress-fill {
+    transition: none;
+    transform: scaleX(1);
+  }
+
+  .titlebar,
+  .app-main {
+    animation: none;
+  }
+}
+
+/* Legacy boot fallback */
 .boot-screen {
   background: var(--bg);
   gap: 22px;
