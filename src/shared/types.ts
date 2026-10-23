@@ -17,6 +17,7 @@ export interface LauncherSettings {
   downloadConcurrency: number
   lastVersionId: string | null
   lastInstanceId: string | null
+  externalLauncherPath: string | null
   msClientId: string
   hideAfterLaunch: boolean
   customResolution: boolean

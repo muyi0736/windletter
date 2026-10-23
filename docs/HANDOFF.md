@@ -1,7 +1,7 @@
 # 风信启动器 · 开发交接文档
 
 最后更新：2026-10-23  
-项目版本：0.4.0  
+项目版本：0.4.1  
 交接形态：源码 + Windows 安装包 + 本说明  
 适用平台：Windows 10/11 x64
 
@@ -42,7 +42,7 @@ node node_modules/electron/install.js
 5. 回到「启动」→ 选择实例 → 启动游戏；标题栏终端可查看实时日志。
 
 如果只是要体验，不打算开发，可直接运行交付目录里的
-`Windletter-Launcher-0.4.0-setup.exe`。
+`Windletter-Launcher-0.4.1-setup.exe`。
 
 ### 三个最重要的目录
 
@@ -314,22 +314,22 @@ docs/                 交接与维护文档
 
 按优先级排列：
 
-1. **Forge / NeoForge 未实现**。导入相关整合包会在解析阶段明确拒绝。Forge 安装器包含 processors（下载、解压、打补丁），需要真实运行安装器或重放 processors，复杂度显著高于 Fabric/Quilt。
-2. **Quilt 在 Java 25 上不可用**。Quilt Loader 0.20.0-beta.9 仍使用 ASM 9.5，无法读取 Java 25 的 class 文件（major 69）。`modpacks.ts` 会在导入 26.x 的 Quilt 整合包时提前拦截；等 Quilt 上游升级 ASM 后需要移除该限制并回归测试。
-3. **在线安装只能选最新稳定版**。`pickModpackVersion()` 优先选择最新 `release`，尚不能在 UI 中选择历史版本或指定游戏版本。更新已有整合包也未实现。
-4. **Windows 专用代码**：classpath 用 `;` 拼接；停止进程使用 `taskkill`；打包目标只有 NSIS。移植到 macOS/Linux 需要改用 `path.delimiter`、进程组 kill，并补充平台打包配置。
-5. **启动器重启后失去正在运行的游戏句柄**。关闭启动器时游戏会继续运行，但新开的启动器不知道旧 PID，无法从界面结束它。
-6. **下载层已支持缓存与续传，但仍有边界**：缓存没有容量上限/LRU，长期使用会积累对象；跨卷缓存会复制文件；服务器忽略 `Range` 时只能从头重下；没有跨进程下载锁；也没有自动源测速与动态并发。真实 CDN 的长时间中断恢复仍需回归。
-7. **切换游戏目录会让已有实例失效**。实例只保存实例目录，启动时仍从设置中的共享游戏目录读取 `versions/libraries/assets`；切换 `gameDir` 后需要重新安装原版/加载器，或把旧目录的资源迁移过去。后续应把共享资源根目录与实例绑定或做迁移提示。
-8. **Natives 仍按加载器 profile 共享**。同一 profile 的多个实例共用 `versions/<profile>/natives`，当前单实例运行没有问题；将来支持多开时需要按实例隔离。
-9. **Java 运行时官方下载较慢**。BMCLAPI 不镜像 runtime 对象文件，所以 `runtimeFileCandidates()` 让官方地址优先；国内网络首次准备 Java 可能需要等待。
-10. **配置与缓存错误大多静默处理**，排查问题时应优先看用户数据目录和主进程控制台。
-11. **测试覆盖仍然很少**。`npm run test:download` 已覆盖中断续传、SHA1、缓存硬链接、停滞切换和分主机并发，但还没有统一测试运行器；`.mrpack` 校验、路径安全、加载器 profile 合并仍依赖人工回归。建议后续把这些逻辑抽成纯函数并接入 Vitest。
-12. **未启用代码签名**，安装包可能触发 SmartScreen。
-13. **`.mrpack` 安全边界**：路径做了越界与盘符检查，下载只允许 HTTPS 公网地址，覆盖文件有单文件/总量上限；但尚未做完整 fuzzing，也未接入杀毒扫描。
-14. **样式分层较多**：`base/components/pages/instances/paper` 五层 CSS 叠加，新增组件时容易发生覆盖冲突。后续可在稳定后合并为基础令牌 + 组件样式两层，并把 `paper.css` 中的设计令牌抽成独立主题文件。
-15. `tasks.ts` 中 `updateStatus()` 当前未使用，可删除或接入任务状态变更。
-
+1. **微软正版登录受 allowlist 限制**。Minecraft Services 目前只放行白名单内的 Entra Client ID；新注册应用在最后一步会返回 403。临时方案是设置外部启动器（PCL2 CE / Prism），由外部程序完成登录与启动；风信不读取其令牌。长期方案是提交 Minecraft AppID Registration 申请。
+2. **Forge / NeoForge 未实现**。导入相关整合包会在解析阶段明确拒绝。Forge 安装器包含 processors（下载、解压、打补丁），需要真实运行安装器或重放 processors，复杂度显著高于 Fabric/Quilt。
+3. **Quilt 在 Java 25 上不可用**。Quilt Loader 0.20.0-beta.9 仍使用 ASM 9.5，无法读取 Java 25 的 class 文件（major 69）。`modpacks.ts` 会在导入 26.x 的 Quilt 整合包时提前拦截；等 Quilt 上游升级 ASM 后需要移除该限制并回归测试。
+4. **在线安装只能选最新稳定版**。`pickModpackVersion()` 优先选择最新 `release`，尚不能在 UI 中选择历史版本或指定游戏版本。更新已有整合包也未实现。
+5. **Windows 专用代码**：classpath 用 `;` 拼接；停止进程使用 `taskkill`；打包目标只有 NSIS。移植到 macOS/Linux 需要改用 `path.delimiter`、进程组 kill，并补充平台打包配置。
+6. **启动器重启后失去正在运行的游戏句柄**。关闭启动器时游戏会继续运行，但新开的启动器不知道旧 PID，无法从界面结束它。
+7. **下载层已支持缓存与续传，但仍有边界**：缓存没有容量上限/LRU，长期使用会积累对象；跨卷缓存会复制文件；服务器忽略 `Range` 时只能从头重下；没有跨进程下载锁；也没有自动源测速与动态并发。真实 CDN 的长时间中断恢复仍需回归。
+8. **切换游戏目录会让已有实例失效**。实例只保存实例目录，启动时仍从设置中的共享游戏目录读取 `versions/libraries/assets`；切换 `gameDir` 后需要重新安装原版/加载器，或把旧目录的资源迁移过去。后续应把共享资源根目录与实例绑定或做迁移提示。
+9. **Natives 仍按加载器 profile 共享**。同一 profile 的多个实例共用 `versions/<profile>/natives`，当前单实例运行没有问题；将来支持多开时需要按实例隔离。
+10. **Java 运行时官方下载较慢**。BMCLAPI 不镜像 runtime 对象文件，所以 `runtimeFileCandidates()` 让官方地址优先；国内网络首次准备 Java 可能需要等待。
+11. **配置与缓存错误大多静默处理**，排查问题时应优先看用户数据目录和主进程控制台。
+12. **测试覆盖仍然很少**。`npm run test:download` 已覆盖中断续传、SHA1、缓存硬链接、停滞切换和分主机并发，但还没有统一测试运行器；`.mrpack` 校验、路径安全、加载器 profile 合并仍依赖人工回归。建议后续把这些逻辑抽成纯函数并接入 Vitest。
+13. **未启用代码签名**，安装包可能触发 SmartScreen。
+14. **`.mrpack` 安全边界**：路径做了越界与盘符检查，下载只允许 HTTPS 公网地址，覆盖文件有单文件/总量上限；但尚未做完整 fuzzing，也未接入杀毒扫描。
+15. **样式分层较多**：`base/components/pages/instances/paper` 五层 CSS 叠加，新增组件时容易发生覆盖冲突。后续可在稳定后合并为基础令牌 + 组件样式两层，并把 `paper.css` 中的设计令牌抽成独立主题文件。
+16. `tasks.ts` 中 `updateStatus()` 当前未使用，可删除或接入任务状态变更。
 ---
 
 ## 7. 后续路线

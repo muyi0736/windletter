@@ -220,6 +220,15 @@ function registerIpc(): void {
       if (!isAbsolute(next.gameDir)) throw new Error('游戏目录必须是绝对路径')
       next.gameDir = normalize(resolve(next.gameDir))
     }
+    if (next.externalLauncherPath !== undefined && next.externalLauncherPath !== null) {
+      if (typeof next.externalLauncherPath !== 'string' || !next.externalLauncherPath.trim()) {
+        next.externalLauncherPath = null
+      } else {
+        const raw = next.externalLauncherPath.trim()
+        if (!isAbsolute(raw) || !/\.exe$/i.test(raw)) throw new Error('外部启动器必须是 .exe 绝对路径')
+        next.externalLauncherPath = normalize(resolve(raw))
+      }
+    }
     if (next.javaPath !== undefined && next.javaPath !== null) {
       if (typeof next.javaPath !== 'string') throw new Error('无效的 Java 路径')
       next.javaPath = next.javaPath.trim() || null

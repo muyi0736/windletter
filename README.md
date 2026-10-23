@@ -1,6 +1,6 @@
 # 风信启动器
 
-Windletter Launcher 0.4.0 —— 风有信，月无边。一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
+Windletter Launcher 0.4.1 —— 风有信，月无边。一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
 
 界面与视觉资产均为本项目原创，包含自定义标题栏、版本卡片、悬浮任务队列、日志控制台，以及浅色/深色主题和四套主题色。
 
@@ -17,6 +17,7 @@ Windletter Launcher 0.4.0 —— 风有信，月无边。一个受 PCL2 易用�
 - **界面设置**：浅色/深色/跟随系统、青碧/潮蓝/森绿/暖橙主题色、游戏目录与 Java 路径管理。
 - **纸墨极简界面**：暖白纸面与石墨暗色双主题，细分割线、单一低饱和点缀、等宽标签与克制的动效。
 - **启动动画**：线稿方块描边、字标逐字落位、进度线收束，再淡出进入主界面；尊重系统的“减少动态效果”设置。
+- **外部正版登录通道（临时）**：可把 PCL2 CE / Prism 设为外部启动器，风信只负责打开它，不读取或保存其令牌。
 
 已实际验证：下载并安装 Minecraft 1.21.1 / 26.2、自动准备 Java 运行时、使用离线账户启动原版与 Fabric 整合包、查看实时日志。
 
@@ -98,9 +99,13 @@ npm run dist
 ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" npm run dist
 ```
 
-当前安装包输出：`release/Windletter-Launcher-0.4.0-setup.exe`。
+当前安装包输出：`release/Windletter-Launcher-0.4.1-setup.exe`。
 
 ## 微软正版登录配置
+
+> 2026 年起 Minecraft Services 对第三方 Client ID 启用了 allowlist：新注册的应用即使 OAuth、Xbox Live 和 XSTS 都成功，最后调用 `login_with_xbox` 仍可能返回 403。自己的 Client ID 需要向 Mojang 提交 AppID Registration 申请并通过审核。
+>
+> 如果暂时不想走审批，可以在「设置 → 账户与登录 → 外部正版登录（临时）」里选择 PCL2 CE / Prism 的可执行文件，用它们完成正版登录和启动；风信继续管理实例、整合包和下载。
 
 启动器的微软登录使用 OAuth 2.0 设备代码流，不接触密码，也不需要客户端密码。需要先准备一个自己的 Azure 应用：
 
@@ -110,6 +115,7 @@ ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder
 4. 复制「应用程序(客户端) ID」。
 5. 在启动器「设置 → 账户与登录」或账户弹窗中填入 Client ID。
 6. 点击「获取微软登录代码」，在浏览器中打开微软设备登录页面并输入代码。
+7. 如果最后提示 403 / Invalid app registration，说明 Client ID 还不在 Minecraft allowlist 中，需要提交申请或改用外部正版启动器。
 
 登录要求该微软账户已拥有 Minecraft Java 版。微软令牌只保存在本机配置文件中；请不要分享 `config.json`。
 

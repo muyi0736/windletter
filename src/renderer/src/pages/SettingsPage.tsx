@@ -13,6 +13,7 @@ import {
   Monitor,
   Moon,
   Palette,
+  Play,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
@@ -225,6 +226,31 @@ export function SettingsPage() {
     if (next) toast('success', '微软登录配置已保存', value ? undefined : '已清空 Client ID')
   }
 
+  const externalLauncherName = settings.externalLauncherPath
+    ? settings.externalLauncherPath.split(/[\\/]/).pop() ?? settings.externalLauncherPath
+    : ''
+
+  const chooseExternalLauncher = async () => {
+    const path = await window.ccl.app.pickFile('选择 PCL2 CE 或 Prism 可执行文件', [
+      { name: '启动器程序', extensions: ['exe'] }
+    ])
+    if (!path) return
+    const next = await patchSettings({ externalLauncherPath: path })
+    if (next) toast('success', '外部正版启动器已设置', path)
+  }
+
+  const openExternalLauncher = () => {
+    if (!settings.externalLauncherPath) return
+    void window.ccl.app.openPath(settings.externalLauncherPath).catch((error) => {
+      toast('error', '无法打开外部启动器', cleanError(error))
+    })
+  }
+
+  const clearExternalLauncher = async () => {
+    const next = await patchSettings({ externalLauncherPath: null })
+    if (next) toast('info', '已清除外部启动器路径')
+  }
+
   return (
     <div className="page page--settings">
       <header className="page-head settings-head">
@@ -260,7 +286,7 @@ export function SettingsPage() {
           })}
           <div className="settings-nav-foot">
             <span>风信启动器</span>
-            <small>v{appInfo?.version ?? '0.4.0'}</small>
+            <small>v{appInfo?.version ?? '0.4.1'}</small>
           </div>
         </nav>
 
@@ -748,6 +774,44 @@ export function SettingsPage() {
                     了解设备代码流
                   </button>
                 </div>
+              </div>
+            </SettingsRow>
+
+            <SettingsRow
+              wide
+              title="外部正版登录（临时）"
+              description="Minecraft 目前限制新的第三方 Client ID；暂时用 PCL2 CE / Prism 完成正版登录与启动。"
+            >
+              <div className="external-launcher-control">
+                {settings.externalLauncherPath ? (
+                  <>
+                    <div className="external-launcher-path" title={settings.externalLauncherPath}>
+                      <strong>{externalLauncherName}</strong>
+                      <span>{settings.externalLauncherPath}</span>
+                    </div>
+                    <button type="button" className="button button--primary button--sm" onClick={openExternalLauncher}>
+                      <Play size={13} fill="currentColor" />
+                      打开
+                    </button>
+                    <button type="button" className="button button--soft button--sm" onClick={() => void chooseExternalLauncher()}>
+                      <FolderOpen size={13} />
+                      更换
+                    </button>
+                    <button type="button" className="button button--ghost button--sm" onClick={() => void clearExternalLauncher()}>
+                      清除
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="button button--soft button--sm" onClick={() => void chooseExternalLauncher()}>
+                    <FolderOpen size={13} />
+                    选择 PCL2 CE / Prism
+                  </button>
+                )}
+              </div>
+              <div className="ms-config-note">
+                <p>
+                  这是临时方案：风信只负责打开外部启动器，不会读取或保存它的微软令牌；正版账户登录和游戏启动仍在外部启动器内完成。
+                </p>
               </div>
             </SettingsRow>
           </SettingsSection>

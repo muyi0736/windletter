@@ -9,6 +9,7 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   Terminal
@@ -169,6 +170,13 @@ export function HomePage() {
 
   const progressPercent = installTask ? installTask.progress : launchBusy ? (launch.progress ?? 0) : 0
   const targetStatus = running ? '运行中' : launchBusy ? '准备中' : installTask ? '安装中' : '就绪'
+
+  const openExternalLauncher = () => {
+    if (!settings?.externalLauncherPath) return
+    void window.ccl.app.openPath(settings.externalLauncherPath).catch((error) => {
+      toast('error', '无法打开外部正版启动器', cleanError(error))
+    })
+  }
 
   const openFolder = () => {
     if (selectedInstance) {
@@ -483,6 +491,13 @@ export function HomePage() {
               启动设置
               <ArrowUpRight size={12} />
             </button>
+            {settings?.externalLauncherPath && (
+              <button type="button" onClick={openExternalLauncher}>
+                <ShieldCheck size={13} />
+                外部正版登录
+                <ArrowUpRight size={12} />
+              </button>
+            )}
           </section>
         </aside>
       </div>

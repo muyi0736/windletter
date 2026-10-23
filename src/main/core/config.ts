@@ -69,6 +69,7 @@ export function defaultSettings(): LauncherSettings {
     downloadConcurrency: 32,
     lastVersionId: null,
     lastInstanceId: null,
+    externalLauncherPath: null,
     msClientId: '',
     hideAfterLaunch: false,
     customResolution: false,
@@ -98,6 +99,10 @@ function sanitizeSettings(input: Partial<LauncherSettings>, base: LauncherSettin
     lastVersionId: typeof merged.lastVersionId === 'string' && merged.lastVersionId ? merged.lastVersionId : null,
     lastInstanceId:
       typeof merged.lastInstanceId === 'string' && merged.lastInstanceId ? merged.lastInstanceId : null,
+    externalLauncherPath:
+      typeof merged.externalLauncherPath === 'string' && merged.externalLauncherPath.trim()
+        ? merged.externalLauncherPath.trim()
+        : null,
     msClientId: typeof merged.msClientId === 'string' ? merged.msClientId.trim() : '',
     hideAfterLaunch: Boolean(merged.hideAfterLaunch),
     customResolution: Boolean(merged.customResolution),

@@ -63,7 +63,7 @@ export function MorePage() {
           <p>快速打开运行文件，查看启动环境，或者了解更多关于风信的信息。</p>
         </div>
         <Badge tone="neutral" className="more-version-badge">
-          风信启动器 v{appInfo?.version ?? '0.4.0'}
+          风信启动器 v{appInfo?.version ?? '0.4.1'}
         </Badge>
       </header>
 
@@ -76,7 +76,7 @@ export function MorePage() {
                 <h2>风信启动器</h2>
                 <span>WINDLETTER</span>
               </div>
-              <Badge tone="accent">v{appInfo?.version ?? '0.4.0'}</Badge>
+              <Badge tone="accent">v{appInfo?.version ?? '0.4.1'}</Badge>
             </div>
             <p className="more-about-text">
               风有信，月无边。一个专注于原版与整合包的 Minecraft 启动器，用现代桌面技术实现版本管理、实例隔离、文件补全、Java
