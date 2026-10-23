@@ -1,6 +1,6 @@
 # 青川启动器
 
-CyanCraft Launcher 0.2.2 —— 一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
+CyanCraft Launcher 0.3.0 —— 一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
 
 界面与视觉资产均为本项目原创，包含自定义标题栏、版本卡片、悬浮任务队列、日志控制台，以及浅色/深色主题和四套主题色。
 
@@ -15,6 +15,7 @@ CyanCraft Launcher 0.2.2 —— 一个受 PCL2 易用体验启发的 Minecraft J
 - **启动游戏**：检查文件完整性、解压 natives、拼接 classpath 与 JVM 参数、自定义内存/分辨率/JVM 参数，支持启动后隐藏启动器。
 - **运行反馈**：实时启动阶段与进度、日志控制台、最近日志查看、可取消的任务队列、结束游戏进程。
 - **界面设置**：浅色/深色/跟随系统、青碧/潮蓝/森绿/暖橙主题色、游戏目录与 Java 路径管理。
+- **纸墨极简界面**：暖白纸面与石墨暗色双主题，细分割线、单一低饱和点缀、等宽标签与克制的动效。
 
 已实际验证：下载并安装 Minecraft 1.21.1 / 26.2、自动准备 Java 运行时、使用离线账户启动原版与 Fabric 整合包、查看实时日志。
 
@@ -96,7 +97,7 @@ npm run dist
 ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" npm run dist
 ```
 
-当前安装包输出：`release/CyanCraft-Launcher-0.2.2-setup.exe`。
+当前安装包输出：`release/CyanCraft-Launcher-0.3.0-setup.exe`。
 
 ## 微软正版登录配置
 
@@ -143,7 +144,7 @@ src/
   renderer/src/     React 界面
     components/     标题栏、控制台、任务浮窗、账户与通用组件
     pages/          启动、实例、下载、设置、更多
-    styles/         主题令牌、组件与页面样式
+    styles/         主题令牌、组件与页面样式；paper.css 为纸墨极简设计层
   shared/           主进程与渲染进程共享类型
 build/              应用图标
 ```

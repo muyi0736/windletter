@@ -1,7 +1,7 @@
 # 青川启动器 · 开发交接文档
 
 最后更新：2026-10-23  
-项目版本：0.2.2  
+项目版本：0.3.0  
 交接形态：源码 + Windows 安装包 + 本说明  
 适用平台：Windows 10/11 x64
 
@@ -42,7 +42,7 @@ node node_modules/electron/install.js
 5. 回到「启动」→ 选择实例 → 启动游戏；标题栏终端可查看实时日志。
 
 如果只是要体验，不打算开发，可直接运行交付目录里的
-`CyanCraft-Launcher-0.2.2-setup.exe`。
+`CyanCraft-Launcher-0.3.0-setup.exe`。
 
 ### 三个最重要的目录
 
@@ -78,6 +78,7 @@ node node_modules/electron/install.js
 - 实例删除、共享版本保护（正在被实例使用的原版版本不可删除）实测通过。
 - 下载层用 `npm run test:download` 验证：1 MB 后强制断开，第二次请求从 `bytes=1048576-` 续传，最终 SHA1 与大小正确；删除目标文件后再次下载命中缓存、未发起网络请求，且目标与缓存 inode 相同（硬链接）；20 秒停滞会切换到备用线路；同主机并发上限为 16。
 - 启动阶段与实时日志、日志文件、任务队列与进度显示。
+- 0.3.0 UI 重做为「纸墨极简」：暖白/石墨双主题、细分割线、单一低饱和点缀、统一排版与克制动效；首页改为当前目标 + 资料栏 + 库列表结构。
 - 自定义标题栏、浅色/深色主题、四套主题色、设置持久化。
 - 构建 Windows NSIS 安装包，并验证 asar 打包后的应用可启动。
 - `npm run typecheck` 与 `npm run build` 均通过。
@@ -208,13 +209,21 @@ src/
       store.ts        Zustand 全局状态与 IPC 事件订阅
       components/     标题栏、任务浮窗、日志控制台、账户、版本选择、通用 UI
       pages/          启动、实例、下载、设置、更多
-      styles/         base.css（令牌/通用）、components.css、pages.css、instances.css
+      styles/         base.css（令牌/通用）、components.css、pages.css、instances.css、paper.css（纸墨设计层）
       lib/            format、clipboard
   shared/
     types.ts          主进程/渲染进程共享的完整契约（LauncherApi 等）
 build/                应用图标
 docs/                 交接与维护文档
 ```
+
+### 界面系统（0.3.0）
+
+- 设计方向：纸墨极简。暖白纸面 / 石墨暗色，细 hairline 分割线，单一低饱和青绿点缀；不使用发光、彩色渐变和厚重阴影。
+- 令牌集中在 `styles/paper.css` 的 `:root` 与 `[data-theme="dark"]`；四套主题色映射为低饱和的青/蓝/绿/陶土。
+- 字体：`Segoe UI Variable` 做界面，`Cascadia Mono` 做 8–9px 的标签、计数和路径；标题使用 display 字体与更紧的字距。
+- 主操作使用墨色/骨白实底，行级操作使用 hairline 描边；卡片圆角 8–10px，主面板 16px。
+- 新页面优先复用 `.card`、`.button`、`.text-input`、`.badge`，避免重新引入旧的渐变和 glow 样式。
 
 ### IPC 契约
 
@@ -316,7 +325,8 @@ docs/                 交接与维护文档
 11. **测试覆盖仍然很少**。`npm run test:download` 已覆盖中断续传、SHA1、缓存硬链接、停滞切换和分主机并发，但还没有统一测试运行器；`.mrpack` 校验、路径安全、加载器 profile 合并仍依赖人工回归。建议后续把这些逻辑抽成纯函数并接入 Vitest。
 12. **未启用代码签名**，安装包可能触发 SmartScreen。
 13. **`.mrpack` 安全边界**：路径做了越界与盘符检查，下载只允许 HTTPS 公网地址，覆盖文件有单文件/总量上限；但尚未做完整 fuzzing，也未接入杀毒扫描。
-14. `tasks.ts` 中 `updateStatus()` 当前未使用，可删除或接入任务状态变更。
+14. **样式分层较多**：`base/components/pages/instances/paper` 五层 CSS 叠加，新增组件时容易发生覆盖冲突。后续可在稳定后合并为基础令牌 + 组件样式两层，并把 `paper.css` 中的设计令牌抽成独立主题文件。
+15. `tasks.ts` 中 `updateStatus()` 当前未使用，可删除或接入任务状态变更。
 
 ---
 

@@ -1,44 +1,31 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
-  AlertTriangle,
-  ArrowRight,
+  ArrowUpRight,
   Boxes,
-  Check,
   ChevronDown,
   ChevronRight,
-  Clock3,
-  Coffee,
-  Download,
   FolderOpen,
   Gamepad2,
-  Layers,
-  MemoryStick,
-  PackagePlus,
   Play,
   Plus,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   Square,
-  Terminal,
-  UserPlus
+  Terminal
 } from 'lucide-react'
+import type { InstanceSummary, JavaInfo } from '@shared/types'
 import { useLauncher } from '../store'
 import {
   cleanError,
   formatDate,
   formatMemory,
   greeting,
-  javaRequirement,
-  loaderKind,
   loaderLabel,
   relativeTime,
-  versionTypeKind,
   versionTypeLabel
 } from '../lib/format'
-import { Badge, ConfirmDialog, IconButton, ProgressBar, Spinner } from '../components/ui'
-import { Avatar, BlockIcon, HeroArt } from '../components/visuals'
-import type { JavaInfo } from '@shared/types'
+import { Avatar, BlockIcon } from '../components/visuals'
+import { ConfirmDialog, ProgressBar } from '../components/ui'
 
 function pickJava(list: JavaInfo[], required: number | null, customPath: string | null): JavaInfo | null {
   if (customPath) {
@@ -48,13 +35,18 @@ function pickJava(list: JavaInfo[], required: number | null, customPath: string 
   if (!required) return list[0] ?? null
   return (
     list.find((java) => java.major === required) ??
-    (required === 8 ? null : (list.filter((java) => java.major >= required).sort((a, b) => a.major - b.major)[0] ?? null))
+    (required === 8
+      ? null
+      : (list.filter((java) => java.major >= required).sort((a, b) => a.major - b.major)[0] ?? null))
   )
+}
+
+function instanceIcon(instance: InstanceSummary): ReactNode {
+  return instance.iconUrl ? <img src={instance.iconUrl} alt="" loading="lazy" /> : <Boxes size={20} />
 }
 
 export function HomePage() {
   const settings = useLauncher((state) => state.settings)
-  const appInfo = useLauncher((state) => state.appInfo)
   const accounts = useLauncher((state) => state.accounts)
   const installed = useLauncher((state) => state.installed)
   const instances = useLauncher((state) => state.instances)
@@ -85,10 +77,14 @@ export function HomePage() {
 
   const account = accounts.accounts.find((item) => item.id === accounts.activeId) ?? null
   const selectedInstance = instances.find((instance) => instance.id === selectedInstanceId) ?? null
-  const instanceVersionIds = new Set(
-    instances.filter((instance) => instance.loader !== 'vanilla').map((instance) => instance.versionId)
+  const managedVersions = useMemo(
+    () => new Set(instances.filter((instance) => instance.loader !== 'vanilla').map((instance) => instance.versionId)),
+    [instances]
   )
-  const visibleInstalled = installed.filter((version) => !instanceVersionIds.has(version.id))
+  const visibleInstalled = useMemo(
+    () => installed.filter((version) => !managedVersions.has(version.id)),
+    [installed, managedVersions]
+  )
   const selected =
     visibleInstalled.find((version) => version.id === selectedId && !selectedInstance) ?? null
   const installTask = selectedInstance
@@ -109,13 +105,16 @@ export function HomePage() {
     ? tasks.find((task) => task.kind === 'install' && task.versionId === latest && task.status === 'running')
     : undefined
 
-  const orderedInstalled = useMemo(() => {
-    return [...visibleInstalled].sort((a, b) => {
-      if (a.id === selectedId) return -1
-      if (b.id === selectedId) return 1
-      return (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)
-    })
-  }, [visibleInstalled, selectedId])
+  const orderedInstances = instances
+  const orderedInstalled = useMemo(
+    () =>
+      [...visibleInstalled].sort((a, b) => {
+        if (a.id === selectedId) return -1
+        if (b.id === selectedId) return 1
+        return (b.lastPlayed ?? 0) - (a.lastPlayed ?? 0)
+      }),
+    [visibleInstalled, selectedId]
+  )
 
   const javaText = targetJavaMajor
     ? java
@@ -127,6 +126,49 @@ export function HomePage() {
       ? `Java ${java.major}`
       : '检测中'
   const javaWarning = Boolean(targetJavaMajor && !java && !settings?.autoJava)
+
+  const targetLoader = selectedInstance?.loader ?? selected?.loader ?? null
+  const targetLastPlayed = selectedInstance?.lastPlayed ?? selected?.lastPlayed ?? null
+  const targetMeta = selectedInstance
+    ? `Minecraft ${selectedInstance.gameVersion} · ${selectedInstance.modCount} 个模组 · ${relativeTime(selectedInstance.lastPlayed)}`
+    : selected
+      ? `Minecraft ${selected.id} · ${versionTypeLabel(selected.type)} · ${relativeTime(selected.lastPlayed)}`
+      : '安装一个版本，或导入一个整合包'
+
+  const runningName = launch.instanceId
+    ? instances.find((instance) => instance.id === launch.instanceId)?.name
+    : launch.versionId
+      ? `Minecraft ${launch.versionId}`
+      : '游戏'
+
+  const launchLabel = installTask
+    ? '正在安装游戏文件'
+    : launchBusy
+      ? launch.stage || '正在准备游戏'
+      : running
+        ? '结束游戏'
+        : !account
+          ? '添加账户后启动'
+          : !selected && !selectedInstance
+            ? instances.length
+              ? '选择一个实例'
+              : '获取一个游戏版本'
+            : '启动游戏'
+
+  const launchSub = installTask
+    ? `${installTask.stage} · ${Math.round(installTask.progress)}%`
+    : launchBusy
+      ? `${launch.message || '正在检查启动环境'} · ${Math.round(launch.progress ?? 0)}%`
+      : running
+        ? `${runningName} 正在运行${launch.pid ? ` · PID ${launch.pid}` : ''}`
+        : !account
+          ? '离线或微软账户都可以启动'
+          : !selected && !selectedInstance
+            ? '从下载中心或实例页开始'
+            : `${formatMemory(settings?.maxMemoryMb ?? 0)} 内存 · ${selectedInstance ? `Minecraft ${selectedInstance.gameVersion}` : selected?.id ?? ''}`
+
+  const progressPercent = installTask ? installTask.progress : launchBusy ? (launch.progress ?? 0) : 0
+  const targetStatus = running ? '运行中' : launchBusy ? '准备中' : installTask ? '安装中' : '就绪'
 
   const openFolder = () => {
     if (selectedInstance) {
@@ -181,9 +223,25 @@ export function HomePage() {
       setAccountModalOpen(true)
       return
     }
-    if (launchBusy || running) return
+    if (launchActive) {
+      toast('info', '已有游戏正在运行', '请先结束当前进程')
+      return
+    }
     if (versionId !== selectedId) selectVersion(versionId)
     void startLaunch(versionId)
+  }
+
+  const handleQuickInstance = (instance: InstanceSummary) => {
+    if (!account) {
+      setAccountModalOpen(true)
+      return
+    }
+    if (launchActive) {
+      toast('info', '已有游戏正在运行', '请先结束当前进程')
+      return
+    }
+    if (instance.id !== selectedInstanceId) selectInstance(instance.id)
+    void startInstance(instance.id)
   }
 
   const handleLatestAction = () => {
@@ -196,184 +254,140 @@ export function HomePage() {
     void installVersion(latest)
   }
 
-  const runningName = launch.instanceId
-    ? instances.find((instance) => instance.id === launch.instanceId)?.name
-    : launch.versionId
-      ? `Minecraft ${launch.versionId}`
-      : '游戏'
+  const chooseTarget = () => {
+    if (visibleInstalled.length || instances.length) setVersionPickerOpen(true)
+    else setPage('downloads')
+  }
 
-  const launchLabel = installTask
-    ? '正在安装游戏文件'
-    : launchBusy
-      ? launch.stage || '正在准备游戏'
-      : running
-        ? '结束游戏'
-        : !account
-          ? '添加账户后启动'
-          : !selected && !selectedInstance
-            ? instances.length
-              ? '选择一个实例'
-              : '获取一个游戏版本'
-            : '启动游戏'
+  const focusIcon = selectedInstance ? (
+    instanceIcon(selectedInstance)
+  ) : selected ? (
+    <BlockIcon version={selected} size={46} />
+  ) : (
+    <Gamepad2 size={24} />
+  )
 
-  const launchSub = installTask
-    ? `${installTask.stage} · ${Math.round(installTask.progress)}%`
-    : launchBusy
-      ? `${launch.message || '正在检查启动环境'} · ${Math.round(launch.progress ?? 0)}%`
-      : running
-        ? `${runningName} 正在运行${launch.pid ? ` · PID ${launch.pid}` : ''}`
-        : !account
-          ? '离线账户或微软账户均可用'
-          : !selected && !selectedInstance
-            ? instances.length
-              ? '前往实例页选择或导入整合包'
-              : '前往下载中心安装游戏'
-            : `${formatMemory(settings?.maxMemoryMb ?? 0)} 内存 · ${
-                selectedInstance
-                  ? `Minecraft ${selectedInstance.gameVersion}`
-                  : selected?.id ?? ''
-              }`
-
-  const progressPercent = installTask ? installTask.progress : launchBusy ? (launch.progress ?? 0) : 0
+  const focusName = selectedInstance?.name ?? selected?.id ?? '选择一个世界'
+  const focusMeta = selectedInstance
+    ? `MINECRAFT ${selectedInstance.gameVersion} · ${(selectedInstance.loader === 'vanilla' ? 'VANILLA' : loaderLabel(selectedInstance.loader) ?? '').toUpperCase()} · ${selectedInstance.modCount} MODS`
+    : selected
+      ? `MINECRAFT ${selected.id.toUpperCase()} · ${(loaderLabel(selected.loader) ?? versionTypeLabel(selected.type)).toUpperCase()}`
+      : 'NO TARGET SELECTED'
 
   return (
     <div className="page page--home">
-      <aside className="launch-column">
-        <section className="launch-panel card">
-          <div className="launch-panel-head">
-            <div>
-              <span className="panel-eyebrow">MINECRAFT JAVA EDITION</span>
-              <h2>启动游戏</h2>
-            </div>
+      <header className="home-header">
+        <div className="home-header-copy">
+          <span className="eyebrow">Workspace / 启动</span>
+          <h1>
+            {greeting()}
+            {account ? `，${account.name}` : '，旅人'}
+          </h1>
+          <p>
+            从原版到整合包，今天想进入哪个世界？
+            <span className="home-header-stats">
+              {instances.length} 实例 · {visibleInstalled.length} 版本
+            </span>
+          </p>
+        </div>
+        <div className="home-header-actions">
+          <button type="button" className="button button--soft" onClick={() => setPage('instances')}>
+            <Boxes size={14} />
+            实例
+          </button>
+          <button type="button" className="button button--primary" onClick={() => setPage('downloads')}>
+            <Plus size={14} />
+            安装版本
+          </button>
+        </div>
+      </header>
+
+      <div className="home-stage">
+        <section className="focus-panel">
+          <div className="focus-top">
+            <span className="mono-label">Current target</span>
             <span
-              className={`launch-status-pill ${running ? 'is-running' : launchBusy || installTask ? 'is-busy' : 'is-ready'}`}
+              className={`focus-status ${running ? 'is-live' : launchBusy || installTask ? 'is-busy' : ''}`}
             >
-              <span className="status-dot" />
-              {running ? '运行中' : launchBusy ? '启动中' : installTask ? '安装中' : '准备就绪'}
+              {targetStatus}
             </span>
           </div>
 
-          <button type="button" className={`account-row ${account ? '' : 'is-empty'}`} onClick={() => setAccountModalOpen(true)}>
-            {account ? (
-              <Avatar name={account.name} seed={account.uuid} size={38} />
-            ) : (
-              <span className="account-row-empty-icon">
-                <UserPlus size={17} />
-              </span>
-            )}
-            <span className="account-row-copy">
-              <strong>{account?.name ?? '添加一个账户'}</strong>
-              <span>{account ? (account.type === 'microsoft' ? '微软正版账户' : '离线账户') : '开始前需要一个玩家身份'}</span>
-            </span>
-            <span className="row-tail">
-              管理
-              <ChevronRight size={13} />
-            </span>
-          </button>
+          <div className="focus-identity">
+            <div className="focus-icon">{focusIcon}</div>
+            <div className="focus-name">
+              <h2 title={focusName}>{focusName}</h2>
+              <p>{focusMeta}</p>
+            </div>
+            <button type="button" className="focus-switch" onClick={chooseTarget}>
+              切换目标
+              <ChevronDown size={12} />
+            </button>
+          </div>
 
-          <button
-            type="button"
-            className={`version-row ${selected || selectedInstance ? '' : 'is-empty'}`}
-            onClick={() => {
-              if (visibleInstalled.length || instances.length) setVersionPickerOpen(true)
-              else setPage('downloads')
-            }}
-          >
-            {selectedInstance ? (
-              <span className="instance-row-icon">
-                {selectedInstance.iconUrl ? (
-                  <img src={selectedInstance.iconUrl} alt="" />
-                ) : (
-                  <Boxes size={22} />
-                )}
-              </span>
-            ) : selected ? (
-              <BlockIcon version={selected} size={44} />
-            ) : (
-              <span className="version-row-empty-icon">
-                <Gamepad2 size={20} />
-              </span>
-            )}
-            <span className="version-row-copy">
-              <span className="version-row-name">
-                {selectedInstance?.name ?? selected?.id ?? '选择版本或实例'}
-                {selectedInstance && selectedInstance.loader !== 'vanilla' && (
-                  <span className={`loader-tag loader-tag--${loaderKind(selectedInstance.loader)}`}>
-                    {loaderLabel(selectedInstance.loader)}
-                  </span>
-                )}
-                {!selectedInstance && selected?.loader && (
-                  <span className={`loader-tag loader-tag--${loaderKind(selected.loader)}`}>
-                    {loaderLabel(selected.loader)}
-                  </span>
-                )}
-              </span>
-              <span className="version-row-meta">
-                {selectedInstance
-                  ? `Minecraft ${selectedInstance.gameVersion} · ${selectedInstance.modCount} 个模组 · ${relativeTime(selectedInstance.lastPlayed)}`
-                  : selected
-                    ? `${versionTypeLabel(selected.type)} · ${relativeTime(selected.lastPlayed)}`
-                    : visibleInstalled.length || instances.length
-                      ? `已安装 ${visibleInstalled.length} 个版本 · ${instances.length} 个实例`
-                      : '还没有安装任何版本'}
-              </span>
-            </span>
-            <ChevronDown size={15} className="version-row-chevron" />
-          </button>
-
-          <div className="launch-facts">
-            <div className="launch-fact">
-              <MemoryStick size={14} />
+          <div className="focus-facts">
+            <div>
+              <span>加载器</span>
+              <strong>{targetLoader ? loaderLabel(targetLoader) ?? targetLoader : '原版'}</strong>
+            </div>
+            <div>
               <span>内存</span>
               <strong>{formatMemory(settings?.maxMemoryMb ?? 0)}</strong>
             </div>
-            <div className={`launch-fact ${javaWarning ? 'is-warning' : ''}`} title={java?.path ?? undefined}>
-              <Coffee size={14} />
+            <div className={javaWarning ? 'is-warning' : ''}>
               <span>Java</span>
               <strong>{javaText}</strong>
             </div>
-            <IconButton label="打开游戏目录" tone="soft" onClick={openFolder}>
-              <FolderOpen size={15} />
-            </IconButton>
+            <div>
+              <span>上次启动</span>
+              <strong>{relativeTime(targetLastPlayed)}</strong>
+            </div>
           </div>
 
           <button
             type="button"
-            className={`launch-button ${launchBusy || installTask ? 'is-busy' : ''} ${running ? 'is-running' : ''}`}
+            className={`launch-cta ${launchBusy || installTask ? 'is-busy' : ''} ${running ? 'is-running' : ''}`}
             onClick={handleLaunch}
             title={launchBusy ? '点击取消启动' : running ? '结束游戏进程' : undefined}
           >
             {(launchBusy || installTask) && (
-              <span className="launch-button-progress" style={{ width: `${Math.max(progressPercent, 4)}%` }} />
+              <span
+                className="launch-cta-progress"
+                style={{ width: `${Math.max(progressPercent, 4)}%` }}
+              />
             )}
-            <span className="launch-button-main">
-              <span className="launch-button-icon">
-                {installTask || launchBusy ? (
-                  <Spinner size={20} className="launch-spinner" />
-                ) : running ? (
-                  <Square size={18} fill="currentColor" />
-                ) : !account ? (
-                  <UserPlus size={20} />
-                ) : !selected && !selectedInstance ? (
-                  <Download size={20} />
-                ) : (
-                  <Play size={20} fill="currentColor" />
-                )}
-              </span>
-              <span className="launch-button-copy">
-                <strong>{launchLabel}</strong>
-                <small>{launchSub}</small>
-              </span>
-              <span className="launch-button-tail">
-                {running ? <Square size={14} /> : launchBusy ? <span className="launch-cancel-hint">取消</span> : <ChevronRight size={17} />}
-              </span>
+            <span className="launch-cta-copy">
+              <strong>{launchLabel}</strong>
+              <small>{launchSub}</small>
+            </span>
+            <span className="launch-cta-tail">
+              {running ? (
+                <>
+                  结束
+                  <Square size={13} fill="currentColor" />
+                </>
+              ) : launchBusy ? (
+                <>
+                  取消
+                  <Square size={13} />
+                </>
+              ) : installTask ? (
+                <>
+                  查看
+                  <ChevronRight size={14} />
+                </>
+              ) : (
+                <>
+                  启动
+                  <Play size={13} fill="currentColor" />
+                </>
+              )}
             </span>
           </button>
 
           {launch.status === 'error' && launch.error ? (
             <div className="launch-error">
-              <AlertTriangle size={14} />
-              <span title={launch.error}>{launch.error}</span>
+              <span>{launch.error}</span>
               <button type="button" className="link-button" onClick={() => openConsole('launch')}>
                 查看日志
               </button>
@@ -381,347 +395,254 @@ export function HomePage() {
           ) : (
             <p className="launch-hint">
               {launchBusy
-                ? '点击按钮可取消本次启动，文件已下载的部分会被保留'
+                ? '点击按钮可取消本次启动，已下载的文件会保留'
                 : running
                   ? '关闭启动器不会结束游戏，可随时回到这里结束进程'
                   : installTask
                     ? '游戏文件准备完成后即可一键启动'
                     : account
-                      ? '启动时会自动检查 Java 与游戏文件完整性'
+                      ? `启动时自动检查 Java 与游戏文件完整性${targetLoader ? ` · ${loaderLabel(targetLoader) ?? targetLoader}` : ''}`
                       : '推荐登录微软正版账户，也可以使用离线账户'}
             </p>
           )}
         </section>
 
-        <section className="home-shortcuts card">
-          <button type="button" onClick={() => setPage('downloads')}>
-            <span className="shortcut-icon shortcut-icon--download">
-              <Download size={17} />
-            </span>
-            <span>下载中心</span>
-            <ChevronRight size={13} />
-          </button>
-          <button type="button" onClick={() => openConsole('launch')}>
-            <span className="shortcut-icon shortcut-icon--terminal">
-              <Terminal size={17} />
-            </span>
-            <span>运行日志</span>
-            <ChevronRight size={13} />
-          </button>
-          <button type="button" onClick={() => setPage('settings')}>
-            <span className="shortcut-icon shortcut-icon--settings">
-              <SlidersHorizontal size={17} />
-            </span>
-            <span>启动设置</span>
-            <ChevronRight size={13} />
-          </button>
-        </section>
-      </aside>
-
-      <section className="home-content">
-        <div className="home-hero">
-          <div className="home-hero-inner">
-            <div className="home-hero-copy">
-              <span className="hero-eyebrow">
-                <Sparkles size={14} />
-                {account ? `${greeting()}，${account.name}` : '欢迎来到青川启动器'}
-              </span>
-              <h1>
-                方块之间，
-                <br />
-                <em>世界无限。</em>
-              </h1>
-              <p>管理你的每一个世界，从经典版本到最新正式版，准备就绪即可出发。</p>
-              <div className="hero-chips">
-                <span>
-                  <Layers size={13} />
-                  {visibleInstalled.length} 个版本
-                </span>
-                {instances.length > 0 && (
-                  <span>
-                    <Boxes size={13} />
-                    {instances.length} 个实例
-                  </span>
-                )}
-                <span>
-                  <Coffee size={13} />
-                  {javaList.length ? `${javaList.length} 个 Java` : '自动准备 Java'}
-                </span>
-                {latest && (
-                  <span>
-                    <Sparkles size={13} />
-                    最新 {latest}
-                  </span>
-                )}
-              </div>
+        <aside className="home-rail">
+          <section className="rail-block">
+            <div className="rail-head">
+              <span className="mono-label">Account</span>
+              <button type="button" onClick={() => setAccountModalOpen(true)}>
+                管理
+              </button>
             </div>
-            <HeroArt />
-            {manifest && latest && (
-              <div className="hero-latest">
-                <div className="hero-latest-copy">
-                  <span>最新正式版</span>
-                  <strong>{latest}</strong>
-                  <small>{latestEntry ? formatDate(latestEntry.releaseTime) : '已同步版本列表'}</small>
-                </div>
-                <button
-                  type="button"
-                  className="hero-latest-action"
-                  onClick={handleLatestAction}
-                  disabled={Boolean(latestTask)}
-                >
-                  {latestTask ? (
-                    <Spinner size={14} />
-                  ) : latestInstalled ? (
-                    <Check size={14} />
-                  ) : (
-                    <Download size={14} />
-                  )}
-                  {latestTask ? '安装中' : latestInstalled ? '使用' : '安装'}
+            {account ? (
+              <button type="button" className="rail-account" onClick={() => setAccountModalOpen(true)}>
+                <Avatar name={account.name} seed={account.uuid} size={32} />
+                <span className="rail-account-copy">
+                  <strong>{account.name}</strong>
+                  <span>{account.type === 'microsoft' ? 'MICROSOFT' : 'OFFLINE'}</span>
+                </span>
+              </button>
+            ) : (
+              <div className="rail-empty">
+                <span>还没有添加账户</span>
+                <button type="button" className="link-button" onClick={() => setAccountModalOpen(true)}>
+                  添加
                 </button>
               </div>
             )}
+          </section>
+
+          <section className="rail-block">
+            <div className="rail-head">
+              <span className="mono-label">Latest release</span>
+              <span className="mono-label">{latestEntry ? formatDate(latestEntry.releaseTime) : '—'}</span>
+            </div>
+            {latest ? (
+              <>
+                <div className="latest-line">
+                  <div>
+                    <strong>{latest}</strong>
+                    <small>{latestInstalled ? '已安装' : latestTask ? `安装中 ${Math.round(latestTask.progress)}%` : '尚未安装'}</small>
+                  </div>
+                  <button
+                    type="button"
+                    className="button button--soft"
+                    disabled={Boolean(latestTask)}
+                    onClick={handleLatestAction}
+                  >
+                    {latestTask ? '安装中' : latestInstalled ? '使用' : '安装'}
+                  </button>
+                </div>
+                {latestTask && (
+                  <div className="latest-progress">
+                    <ProgressBar percent={latestTask.progress} size="sm" />
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="rail-empty">
+                <span>正在同步版本列表</span>
+              </div>
+            )}
+          </section>
+
+          <section className="rail-block rail-links">
+            <button type="button" onClick={() => openConsole('launch')}>
+              <Terminal size={13} />
+              运行日志
+              <ArrowUpRight size={12} />
+            </button>
+            <button type="button" onClick={openFolder}>
+              <FolderOpen size={13} />
+              游戏目录
+              <ArrowUpRight size={12} />
+            </button>
+            <button type="button" onClick={() => setPage('settings')}>
+              <SlidersHorizontal size={13} />
+              启动设置
+              <ArrowUpRight size={12} />
+            </button>
+          </section>
+        </aside>
+      </div>
+
+      <section className="library-section">
+        <div className="library-head">
+          <div>
+            <span className="mono-label">Library</span>
+            <h2>库</h2>
+          </div>
+          <div className="library-head-actions">
+            <button type="button" onClick={() => void refreshInstalled()} disabled={installedLoading}>
+              <RefreshCw size={12} className={installedLoading ? 'spin' : ''} />
+              刷新
+            </button>
+            <button type="button" onClick={() => setVersionPickerOpen(true)}>
+              全部
+            </button>
+            <button type="button" onClick={() => void importModpack()}>
+              导入 .mrpack
+            </button>
           </div>
         </div>
 
-        {latest && (
-          <div className="update-strip">
-            <span className={`update-strip-icon ${latestInstalled ? 'is-done' : ''}`}>
-              {latestInstalled ? <Check size={15} /> : <Sparkles size={15} />}
-            </span>
-            <div className="update-strip-copy">
-              <strong>{latestInstalled ? '已安装最新正式版' : `Minecraft ${latest} 已发布`}</strong>
-              <span>
-                {latestInstalled
-                  ? '版本文件完整，可以直接开始游戏'
-                  : latestTask
-                    ? `正在下载 · ${Math.round(latestTask.progress)}%`
-                    : '从下载中心获取最新正式版'}
-              </span>
+        {orderedInstances.length > 0 && (
+          <div className="library-group">
+            <div className="library-group-head">
+              <span>实例 / Instances</span>
+              <span>{orderedInstances.length.toString().padStart(2, '0')}</span>
             </div>
-            {!latestInstalled && latestTask && (
-              <div className="update-strip-progress">
-                <ProgressBar percent={latestTask.progress} size="sm" />
-              </div>
-            )}
-            <button type="button" className="inline-action" onClick={handleLatestAction} disabled={Boolean(latestTask)}>
-              {latestInstalled ? '设为当前' : latestTask ? '安装中' : '立即安装'}
-              <ChevronRight size={13} />
-            </button>
-          </div>
-        )}
-
-        {instances.length > 0 && (
-          <section className="home-instance-section">
-            <div className="home-section-head">
-              <div>
-                <h2>我的整合包</h2>
-                <p>共 {instances.length} 个实例，选择后从左侧启动</p>
-              </div>
-              <div className="home-section-actions">
-                <button
-                  type="button"
-                  className="button button--soft button--sm"
-                  onClick={() => void importModpack()}
-                >
-                  <PackagePlus size={14} />
-                  导入 .mrpack
-                </button>
-                <button
-                  type="button"
-                  className="button button--primary button--sm"
-                  onClick={() => setPage('instances')}
-                >
-                  <Boxes size={14} />
-                  管理实例
-                </button>
-              </div>
-            </div>
-            <div className="home-instance-grid">
-              {instances.slice(0, 4).map((instance) => {
+            <div className="library-list">
+              {orderedInstances.map((instance) => {
                 const isSelected = instance.id === selectedInstanceId
                 const isRunning = launchActive && launch.instanceId === instance.id
                 return (
-                  <button
+                  <article
                     key={instance.id}
-                    type="button"
-                    className={`home-instance-card card ${isSelected ? 'is-selected' : ''} ${isRunning ? 'is-running' : ''}`}
+                    className={`library-row ${isSelected ? 'is-selected' : ''}`}
                     onClick={() => selectInstance(instance.id)}
                   >
-                    <span className="home-instance-icon">
-                      {instance.iconUrl ? (
-                        <img src={instance.iconUrl} alt="" loading="lazy" />
-                      ) : (
-                        <Boxes size={22} />
-                      )}
-                    </span>
-                    <span className="home-instance-copy">
+                    <span className="library-row-icon">{instanceIcon(instance)}</span>
+                    <span className="library-row-name">
                       <strong>{instance.name}</strong>
-                      <span>
+                      <small>
                         Minecraft {instance.gameVersion} · {instance.modCount} 个模组 ·{' '}
-                        {relativeTime(instance.lastPlayed)}
-                      </span>
+                        {loaderLabel(instance.loader) ?? '原版'}
+                      </small>
                     </span>
-                    <span className="home-instance-tail">
-                      {isRunning ? (
-                        <Badge tone="success">运行中</Badge>
-                      ) : isSelected ? (
-                        <Badge tone="accent">当前</Badge>
-                      ) : (
-                        <ChevronRight size={15} />
-                      )}
+                    <span className="library-row-meta">{relativeTime(instance.lastPlayed)}</span>
+                    <span className="library-row-actions">
+                      <button
+                        type="button"
+                        className="button button--soft button--xs"
+                        disabled={launchActive}
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          if (isRunning) return
+                          handleQuickInstance(instance)
+                        }}
+                      >
+                        {isRunning ? <Square size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
+                        {isRunning ? '运行中' : '启动'}
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="打开实例目录"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void window.ccl.instances.openFolder(instance.id).catch((error) => {
+                            toast('error', '无法打开实例目录', cleanError(error))
+                          })
+                        }}
+                      >
+                        <FolderOpen size={14} />
+                      </button>
+                      <ChevronRight size={13} className="library-row-tail" />
                     </span>
-                  </button>
-                )
-              })}
-            </div>
-            {instances.length > 4 && (
-              <button type="button" className="home-instance-more" onClick={() => setPage('instances')}>
-                查看全部 {instances.length} 个实例
-                <ChevronRight size={13} />
-              </button>
-            )}
-          </section>
-        )}
-
-        <div className="home-section-head">
-          <div>
-            <h2>我的版本</h2>
-            <p>共 {visibleInstalled.length} 个版本，点击卡片切换当前版本</p>
-          </div>
-          <div className="home-section-actions">
-            <IconButton
-              label="刷新版本列表"
-              tone="soft"
-              disabled={installedLoading}
-              onClick={() => void refreshInstalled()}
-            >
-              <RefreshCw size={15} className={installedLoading ? 'spin' : ''} />
-            </IconButton>
-            <button
-              type="button"
-              className="button button--soft button--sm"
-              onClick={() => setVersionPickerOpen(true)}
-              disabled={!visibleInstalled.length && !instances.length}
-            >
-              <Layers size={14} />
-              全部版本
-            </button>
-            <button type="button" className="button button--primary button--sm" onClick={() => setPage('downloads')}>
-              <Plus size={14} />
-              添加版本
-            </button>
-          </div>
-        </div>
-
-        <div className="home-main-scroll">
-          {visibleInstalled.length === 0 ? (
-            <div className="home-empty card">
-              <div className="home-empty-art">
-                <Gamepad2 size={26} />
-              </div>
-              <div>
-                <h3>{instances.length ? '还没有独立的原版版本' : '准备好开始第一次冒险了吗？'}</h3>
-                <p>
-                  {instances.length
-                    ? '整合包实例已经就绪，也可以安装一个原版版本单独游玩。'
-                    : '安装一个 Minecraft 版本，青川会帮你下载游戏文件、资源与 Java 运行环境。'}
-                </p>
-              </div>
-              <button type="button" className="button button--primary" onClick={() => setPage('downloads')}>
-                前往下载中心
-                <ArrowRight size={15} />
-              </button>
-            </div>
-          ) : (
-            <div className="installed-grid">
-              {orderedInstalled.map((version) => {
-                const isSelected = !selectedInstance && version.id === selectedId
-                const task = tasks.find(
-                  (item) => item.kind === 'install' && item.versionId === version.id && item.status === 'running'
-                )
-                const isRunningVersion =
-                  running && !launch.instanceId && launch.versionId === version.id
-                return (
-                  <article
-                    key={version.id}
-                    className={`installed-card card ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => selectVersion(version.id)}
-                  >
-                    <div className="installed-card-head">
-                      <BlockIcon version={version} size={46} />
-                      <div className="installed-card-title">
-                        <strong title={version.id}>{version.id}</strong>
-                        <div className="installed-card-tags">
-                          <span className={`type-tag type-tag--${versionTypeKind(version.type)}`}>
-                            {versionTypeLabel(version.type)}
-                          </span>
-                          {version.loader && (
-                            <span className={`loader-tag loader-tag--${loaderKind(version.loader)}`}>
-                              {loaderLabel(version.loader)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                      {isSelected && <Badge tone="accent">当前</Badge>}
-                    </div>
-
-                    <div className="installed-card-meta">
-                      <span>
-                        <Clock3 size={12} />
-                        {relativeTime(version.lastPlayed)}
-                      </span>
-                      <span>
-                        <Coffee size={12} />
-                        {javaRequirement(version.javaMajor)}
-                      </span>
-                    </div>
-
-                    {task ? (
-                      <div className="installed-card-task">
-                        <div>
-                          <span>{task.stage}</span>
-                          <strong>{Math.round(task.progress)}%</strong>
-                        </div>
-                        <ProgressBar percent={task.progress} size="sm" />
-                      </div>
-                    ) : (
-                      <div className="installed-card-actions">
-                        <button
-                          type="button"
-                          className={`installed-play ${isRunningVersion ? 'is-running' : ''}`}
-                          disabled={launchBusy || running}
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            if (isRunningVersion) return
-                            handleQuickPlay(version.id)
-                          }}
-                        >
-                          {isRunningVersion ? (
-                            <Square size={13} fill="currentColor" />
-                          ) : (
-                            <Play size={13} fill="currentColor" />
-                          )}
-                          {isRunningVersion ? '运行中' : '启动'}
-                        </button>
-                        <button
-                          type="button"
-                          className="installed-folder"
-                          title="打开版本文件夹"
-                          onClick={(event) => {
-                            event.stopPropagation()
-                            void window.ccl.versions.openFolder(version.id).catch((error) => {
-                              toast('error', '无法打开版本文件夹', cleanError(error))
-                            })
-                          }}
-                        >
-                          <FolderOpen size={14} />
-                        </button>
-                        <ChevronRight size={14} className="installed-card-tail" />
-                      </div>
-                    )}
                   </article>
                 )
               })}
+            </div>
+          </div>
+        )}
+
+        <div className="library-group">
+          <div className="library-group-head">
+            <span>版本 / Versions</span>
+            <span>{orderedInstalled.length.toString().padStart(2, '0')}</span>
+          </div>
+          {orderedInstalled.length > 0 ? (
+            <div className="library-list">
+              {orderedInstalled.map((version) => {
+                const isSelected = !selectedInstance && version.id === selectedId
+                const isRunning = running && !launch.instanceId && launch.versionId === version.id
+                const task = tasks.find(
+                  (item) => item.kind === 'install' && item.versionId === version.id && item.status === 'running'
+                )
+                return (
+                  <article
+                    key={version.id}
+                    className={`library-row ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => selectVersion(version.id)}
+                  >
+                    <span className="library-row-icon">
+                      <BlockIcon version={version} size={32} />
+                    </span>
+                    <span className="library-row-name">
+                      <strong>{version.id}</strong>
+                      <small>
+                        {versionTypeLabel(version.type)} · {loaderLabel(version.loader) ?? '原版'} ·{' '}
+                        {version.javaMajor ? `Java ${version.javaMajor}` : 'Java 自动'}
+                      </small>
+                    </span>
+                    <span className="library-row-meta">{relativeTime(version.lastPlayed)}</span>
+                    <span className="library-row-actions">
+                      {task ? (
+                        <span className="mono-label">
+                          {Math.round(task.progress)}%
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          className="button button--soft button--xs"
+                          disabled={launchActive}
+                          onClick={(event) => {
+                            event.stopPropagation()
+                            if (isRunning) return
+                            handleQuickPlay(version.id)
+                          }}
+                        >
+                          {isRunning ? <Square size={11} fill="currentColor" /> : <Play size={11} fill="currentColor" />}
+                          {isRunning ? '运行中' : '启动'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-button"
+                        title="打开版本文件夹"
+                        onClick={(event) => {
+                          event.stopPropagation()
+                          void window.ccl.versions.openFolder(version.id).catch((error) => {
+                            toast('error', '无法打开版本文件夹', cleanError(error))
+                          })
+                        }}
+                      >
+                        <FolderOpen size={14} />
+                      </button>
+                      <ChevronRight size={13} className="library-row-tail" />
+                    </span>
+                  </article>
+                )
+              })}
+            </div>
+          ) : (
+            <div className="library-empty">
+              还没有独立版本。
+              <button type="button" onClick={() => setPage('downloads')}>
+                前往下载中心
+              </button>
             </div>
           )}
         </div>
@@ -732,7 +653,7 @@ export function HomePage() {
         title="结束游戏"
         message={
           <>
-            确定要结束 <strong>Minecraft {launch.versionId ?? ''}</strong> 吗？
+            确定要结束 <strong>{runningName}</strong> 吗？
             <br />
             未保存的游戏进度可能会丢失。
           </>

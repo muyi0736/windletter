@@ -19,7 +19,7 @@ import {
 import { isRuleAllowed } from './rules'
 
 const MAX_LOG_LINES = 4000
-const APP_VERSION = '0.2.2'
+const APP_VERSION = '0.3.0'
 
 interface LauncherEvents {
   onState: (state: LaunchState) => void

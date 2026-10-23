@@ -63,7 +63,7 @@ export function MorePage() {
           <p>快速打开运行文件，查看启动环境，或者了解更多关于青川的信息。</p>
         </div>
         <Badge tone="neutral" className="more-version-badge">
-          青川启动器 v{appInfo?.version ?? '0.2.2'}
+          青川启动器 v{appInfo?.version ?? '0.3.0'}
         </Badge>
       </header>
 
@@ -76,16 +76,16 @@ export function MorePage() {
                 <h2>青川启动器</h2>
                 <span>CyanCraft Launcher</span>
               </div>
-              <Badge tone="accent">v{appInfo?.version ?? '0.2.2'}</Badge>
+              <Badge tone="accent">v{appInfo?.version ?? '0.3.0'}</Badge>
             </div>
             <p className="more-about-text">
-              一个专注于「把游戏启动起来」的轻量 Minecraft 启动器。用现代桌面技术实现版本管理、文件补全、Java
+              一个专注于原版与整合包的 Minecraft 启动器。用现代桌面技术实现版本管理、实例隔离、文件补全、Java
               自动准备与多账户登录，界面灵感来自 PCL2 的易用体验。
             </p>
             <div className="more-feature-chips">
               <span>
                 <Boxes size={13} />
-                自动补全游戏文件
+                原版与整合包实例
               </span>
               <span>
                 <Sparkles size={13} />

@@ -1,6 +1,6 @@
 {
   "name": "cyancraft-launcher",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "private": true,
   "description": "青川启动器 - 一个受 PCL2 启发的 Minecraft 启动器",
   "main": "./out/main/index.js",

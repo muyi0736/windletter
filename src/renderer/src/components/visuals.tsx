@@ -11,15 +11,15 @@ interface Palette {
 }
 
 const PALETTES: Record<string, Palette> = {
-  release: { top: '#8fe6ef', left: '#3cbccd', right: '#1f8ea1', tint: 'rgba(60, 188, 205, 0.14)', mark: '#1c8797' },
-  snapshot: { top: '#f8dc9d', left: '#e3a946', right: '#b47c23', tint: 'rgba(227, 169, 70, 0.15)', mark: '#a8721c' },
-  old: { top: '#cfc6ee', left: '#9486c8', right: '#6a5da1', tint: 'rgba(148, 134, 200, 0.15)', mark: '#62559a' },
-  fabric: { top: '#a9dced', left: '#57a9c9', right: '#377f9c', tint: 'rgba(87, 169, 201, 0.15)', mark: '#347c98' },
-  forge: { top: '#f2c69f', left: '#d1844d', right: '#a55b2b', tint: 'rgba(209, 132, 77, 0.15)', mark: '#965022' },
-  neoforge: { top: '#f4b998', left: '#dc7541', right: '#ac4f20', tint: 'rgba(220, 117, 65, 0.15)', mark: '#9a4418' },
-  quilt: { top: '#dcc6f0', left: '#aa7bd3', right: '#7f54a6', tint: 'rgba(170, 123, 211, 0.15)', mark: '#744a9a' },
-  optifine: { top: '#bfe6c8', left: '#6db884', right: '#4a8e5e', tint: 'rgba(109, 184, 132, 0.15)', mark: '#438157' },
-  liteloader: { top: '#cdd6e1', left: '#93a1b3', right: '#6c7c90', tint: 'rgba(147, 161, 179, 0.16)', mark: '#637386' }
+  release: { top: '#dce5de', left: '#94afa4', right: '#648276', tint: 'rgba(100, 130, 118, 0.10)', mark: '#45685c' },
+  snapshot: { top: '#e6ddca', left: '#c2ad82', right: '#967f57', tint: 'rgba(150, 127, 87, 0.10)', mark: '#75603d' },
+  old: { top: '#dfdae6', left: '#aaa2b8', right: '#7c748d', tint: 'rgba(124, 116, 141, 0.10)', mark: '#5f586e' },
+  fabric: { top: '#d8e4e8', left: '#8fb4bf', right: '#628b98', tint: 'rgba(98, 139, 152, 0.10)', mark: '#476d79' },
+  forge: { top: '#e7d9c9', left: '#c09c79', right: '#8f6c4c', tint: 'rgba(143, 108, 76, 0.10)', mark: '#6f5238' },
+  neoforge: { top: '#e6d4c8', left: '#c08f72', right: '#92644b', tint: 'rgba(146, 100, 75, 0.10)', mark: '#714a36' },
+  quilt: { top: '#e4dbe9', left: '#b4a2c2', right: '#847491', tint: 'rgba(132, 116, 145, 0.10)', mark: '#65566f' },
+  optifine: { top: '#dce5d6', left: '#9db68e', right: '#708a62', tint: 'rgba(112, 138, 98, 0.10)', mark: '#526a47' },
+  liteloader: { top: '#dfe2e4', left: '#acb2b7', right: '#7f868c', tint: 'rgba(127, 134, 140, 0.10)', mark: '#61686e' }
 }
 
 function paletteFor(kind: string | null | undefined, loader: string | null | undefined): Palette {
@@ -107,10 +107,10 @@ export function Avatar({
 }) {
   const hash = hashString(seed || name || 'cyan')
   const hue = hash % 360
-  const bg = `hsl(${hue} 46% 47%)`
-  const light = `hsl(${hue} 54% 66%)`
-  const lighter = `hsl(${hue} 60% 80%)`
-  const dark = `hsl(${hue} 42% 24%)`
+  const bg = `hsl(${hue} 28% 42%)`
+  const light = `hsl(${hue} 32% 58%)`
+  const lighter = `hsl(${hue} 36% 70%)`
+  const dark = `hsl(${hue} 24% 24%)`
 
   let state = hash || 1
   const random = (): number => {
@@ -152,20 +152,20 @@ export function Logo({ size = 32 }: { size?: number }) {
     <svg className="brand-logo" width={size} height={size} viewBox="0 0 40 40" aria-hidden="true">
       <defs>
         <linearGradient id={`logo-bg-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#2ec7d4" />
-          <stop offset="100%" stopColor="#0a8ca2" />
+          <stop offset="0%" stopColor="#4d8578" />
+          <stop offset="100%" stopColor="#1c453d" />
         </linearGradient>
         <linearGradient id={`logo-face-${uid}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#ffffff" />
-          <stop offset="100%" stopColor="#b8f4f8" />
+          <stop offset="0%" stopColor="#fbf8f0" />
+          <stop offset="100%" stopColor="#d8e4dd" />
         </linearGradient>
       </defs>
-      <rect width="40" height="40" rx="12" fill={`url(#logo-bg-${uid})`} />
-      <path d="M20 6.5 31.5 13v13L20 32.5 8.5 26V13Z" fill="rgba(255,255,255,0.12)" />
+      <rect width="40" height="40" rx="8" fill={`url(#logo-bg-${uid})`} />
+      <path d="M20 6.5 31.5 13v13L20 32.5 8.5 26V13Z" fill="rgba(255,255,255,0.10)" />
       <path d="M20 7 31 13.2 20 19.4 9 13.2Z" fill={`url(#logo-face-${uid})`} opacity="0.96" />
-      <path d="M20 19.4 31 13.2v12.4L20 32Z" fill="#a9edf2" opacity="0.88" />
-      <path d="M20 19.4 9 13.2v12.4L20 32Z" fill="#63d7e1" opacity="0.96" />
-      <path d="M20 12.3 26 15.5 20 18.8 14 15.5Z" fill="rgba(255,255,255,0.34)" />
+      <path d="M20 19.4 31 13.2v12.4L20 32Z" fill="#a9c9bf" opacity="0.88" />
+      <path d="M20 19.4 9 13.2v12.4L20 32Z" fill="#72a295" opacity="0.96" />
+      <path d="M20 12.3 26 15.5 20 18.8 14 15.5Z" fill="rgba(255,255,255,0.30)" />
     </svg>
   )
 }
