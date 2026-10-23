@@ -1,7 +1,7 @@
 # 青川启动器 · 开发交接文档
 
 最后更新：2026-10-23  
-项目版本：0.2.0  
+项目版本：0.2.1  
 交接形态：源码 + Windows 安装包 + 本说明  
 适用平台：Windows 10/11 x64
 
@@ -42,7 +42,7 @@ node node_modules/electron/install.js
 5. 回到「启动」→ 选择实例 → 启动游戏；标题栏终端可查看实时日志。
 
 如果只是要体验，不打算开发，可直接运行交付目录里的
-`CyanCraft-Launcher-0.2.0-setup.exe`。
+`CyanCraft-Launcher-0.2.1-setup.exe`。
 
 ### 三个最重要的目录
 
@@ -56,7 +56,7 @@ node node_modules/electron/install.js
 
 ## 2. 项目定位与当前状态
 
-这是一个 PCL2 风格的 Minecraft Java 版启动器。0.2.0 同时做通了「原版游戏从下载到启动」与「整合包从导入到启动」两条链路：
+这是一个 PCL2 风格的 Minecraft Java 版启动器。0.2.x 同时做通了「原版游戏从下载到启动」与「整合包从导入到启动」两条链路：
 
 - 原版版本浏览、安装、补全、Java 准备与启动；
 - 本地 `.mrpack` 导入与 Modrinth 在线安装；
@@ -76,6 +76,7 @@ node node_modules/electron/install.js
 - 本地 `.mrpack` 导入：`modrinth.index.json` 解析、原版/加载器补齐、`overrides` 与 `client-overrides` 解压、实例元数据写入均实测通过。
 - Quilt 加载器安装实测通过（0.20.0-beta.9 + Minecraft 26.2），但启动受上游 Java 25 兼容性限制，见第 6 节。
 - 实例删除、共享版本保护（正在被实例使用的原版版本不可删除）实测通过。
+- 下载层用 `npm run test:download` 验证：1 MB 后强制断开，第二次请求从 `bytes=1048576-` 续传，最终 SHA1 与大小正确；删除目标文件后再次下载命中缓存、未发起网络请求，且目标与缓存 inode 相同（硬链接）；20 秒停滞会切换到备用线路；同主机并发上限为 16。
 - 启动阶段与实时日志、日志文件、任务队列与进度显示。
 - 自定义标题栏、浅色/深色主题、四套主题色、设置持久化。
 - 构建 Windows NSIS 安装包，并验证 asar 打包后的应用可启动。
@@ -182,7 +183,8 @@ src/
       mojang.ts       版本清单/版本 JSON/Java 运行时清单与缓存
       mojangTypes.ts  Mojang 元数据类型
       source.ts       官方与 BMCLAPI URL 映射、平台键
-      net.ts          fetch 封装、下载、SHA1、取消、错误归一化
+      net.ts          fetch 封装、下载、SHA1、断点续传、分主机并发、停滞切换、取消
+      contentCache.ts SHA1 内容缓存、硬链接复用、跨卷复制回退
       downloadPool.ts 并发下载、跳过已存在文件、实时进度
       progress.ts     进度比例工具
       rules.ts        库规则判断
@@ -304,12 +306,12 @@ docs/                 交接与维护文档
 3. **在线安装只能选最新稳定版**。`pickModpackVersion()` 优先选择最新 `release`，尚不能在 UI 中选择历史版本或指定游戏版本。更新已有整合包也未实现。
 4. **Windows 专用代码**：classpath 用 `;` 拼接；停止进程使用 `taskkill`；打包目标只有 NSIS。移植到 macOS/Linux 需要改用 `path.delimiter`、进程组 kill，并补充平台打包配置。
 5. **启动器重启后失去正在运行的游戏句柄**。关闭启动器时游戏会继续运行，但新开的启动器不知道旧 PID，无法从界面结束它。
-6. **下载失败会从头重试**，没有 HTTP Range 断点续传。大文件网络抖动时成本较高；整合包安装取消后，共享目录中已完成的文件会保留，下次会跳过。
+6. **下载层已支持缓存与续传，但仍有边界**：缓存没有容量上限/LRU，长期使用会积累对象；跨卷缓存会复制文件；服务器忽略 `Range` 时只能从头重下；没有跨进程下载锁；也没有自动源测速与动态并发。真实 CDN 的长时间中断恢复仍需回归。
 7. **切换游戏目录会让已有实例失效**。实例只保存实例目录，启动时仍从设置中的共享游戏目录读取 `versions/libraries/assets`；切换 `gameDir` 后需要重新安装原版/加载器，或把旧目录的资源迁移过去。后续应把共享资源根目录与实例绑定或做迁移提示。
 8. **Natives 仍按加载器 profile 共享**。同一 profile 的多个实例共用 `versions/<profile>/natives`，当前单实例运行没有问题；将来支持多开时需要按实例隔离。
 9. **Java 运行时官方下载较慢**。BMCLAPI 不镜像 runtime 对象文件，所以 `runtimeFileCandidates()` 让官方地址优先；国内网络首次准备 Java 可能需要等待。
 10. **配置与缓存错误大多静默处理**，排查问题时应优先看用户数据目录和主进程控制台。
-11. **没有自动化测试**。目前只有 TypeScript 类型检查、构建和人工冒烟（原版 26.2、Fabric 整合包、Quilt 安装、本地导入、删除与版本保护）。建议优先补 manifest 解析、路径安全、加载器 profile 合并的单元测试。
+11. **测试覆盖仍然很少**。`npm run test:download` 已覆盖中断续传、SHA1、缓存硬链接、停滞切换和分主机并发，但还没有统一测试运行器；`.mrpack` 校验、路径安全、加载器 profile 合并仍依赖人工回归。建议后续把这些逻辑抽成纯函数并接入 Vitest。
 12. **未启用代码签名**，安装包可能触发 SmartScreen。
 13. **`.mrpack` 安全边界**：路径做了越界与盘符检查，下载只允许 HTTPS 公网地址，覆盖文件有单文件/总量上限；但尚未做完整 fuzzing，也未接入杀毒扫描。
 14. `tasks.ts` 中 `updateStatus()` 当前未使用，可删除或接入任务状态变更。
@@ -381,6 +383,8 @@ docs/                 交接与维护文档
 | 新增设置项 | `shared/types.ts` → `config.ts` 默认值/清洗 → `store.ts` → 设置页 |
 | 新增页面 | `PageKey` → `TitleBar` 导航 → `App.tsx` → 新页面 + CSS |
 | 调整下载源 | `core/source.ts`、`core/mojang.ts`、`network` 相关 |
+| 调整下载缓存/续传 | `core/contentCache.ts`、`core/net.ts` |
+| 清理内容缓存 | 删除 `%APPDATA%\CyanCraftLauncher\cache\objects` |
 | 调整启动参数 | `core/version.ts::buildLaunchCommand()` |
 | 改启动状态/日志 | `core/launcher.ts` + `store.ts::wireEvents()` |
 | 改 Java 匹配 | `core/java.ts` + `selectJavaRuntime()` |

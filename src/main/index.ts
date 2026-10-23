@@ -10,6 +10,7 @@ import type {
   ModrinthInstallRequest
 } from '../shared/types'
 import {
+  getCacheDir,
   getConfigDir,
   getLogDir,
   getSettings,
@@ -17,6 +18,7 @@ import {
   ensureDirs,
   updateSettings
 } from './core/config'
+import { setContentCacheDir } from './core/contentCache'
 import {
   activateAccount,
   addOfflineAccount,
@@ -604,6 +606,7 @@ app.on('second-instance', () => {
 app.whenReady().then(async () => {
   await loadConfig()
   await ensureDirs()
+  setContentCacheDir(join(getCacheDir(), 'objects'))
   Menu.setApplicationMenu(null)
 
   taskManager.setListener((task) => send('tasks:update', task))

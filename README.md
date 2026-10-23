@@ -1,6 +1,6 @@
 # 青川启动器
 
-CyanCraft Launcher 0.2.0 —— 一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
+CyanCraft Launcher 0.2.1 —— 一个受 PCL2 易用体验启发的 Minecraft Java 版启动器，使用 Electron、React 与 TypeScript 构建。
 
 界面与视觉资产均为本项目原创，包含自定义标题栏、版本卡片、悬浮任务队列、日志控制台，以及浅色/深色主题和四套主题色。
 
@@ -8,6 +8,7 @@ CyanCraft Launcher 0.2.0 —— 一个受 PCL2 易用体验启发的 Minecraft J
 
 - **版本浏览**：读取 Mojang 官方版本清单，支持正式版、快照、远古版本分类、搜索与分页。
 - **真实安装与补全**：下载客户端、运行库、资源文件与日志配置，支持 SHA1 校验、BMCLAPI 镜像与官方源回退；重复安装只会补齐缺失文件。
+- **下载加速**：SHA1 全局内容缓存与硬链接复用、`.part` 断点续传、20 秒停滞自动切换线路、按主机名限制并发。
 - **Java 自动准备**：扫描系统 Java，按游戏版本匹配运行时；缺少时从 Mojang 官方渠道自动下载并安装对应 Java（8/16/17/21/25）。
 - **账户系统**：离线账户，以及微软账户设备代码登录（需要自备 Azure 应用的 Client ID）。
 - **整合包实例**：导入本地 `.mrpack`，或从 Modrinth 搜索并安装整合包；自动安装 Fabric / Quilt 加载器，实例拥有独立的模组、配置与存档。
@@ -33,6 +34,13 @@ CyanCraft Launcher 0.2.0 —— 一个受 PCL2 易用体验启发的 Minecraft J
 - 仅支持 Fabric 与 Quilt；Forge / NeoForge 整合包会提示暂不支持。
 - Quilt 加载器当前版本（0.20.0-beta.9）最高支持 Java 21，因此 Minecraft 26.x 的 Quilt 整合包会在导入时被阻止；Fabric 不受影响。
 - 删除实例只会删除实例目录；若某个加载器配置不再被其他实例使用，也会一并清理。共享的原版文件与运行库不会删除。
+
+## 下载与缓存
+
+- 所有声明了 SHA1 的文件都会进入 `cache/objects`；再次安装相同文件时优先硬链接复用，跨卷时退化为复制。
+- 下载中断或取消会保留 `.part` 与 `.part.json`，下次从断点继续；服务器忽略 `Range` 时会自动从头重下并重新校验。
+- 单个域名最多 16 个并发，全局并发仍由设置中的下载并发数控制；20 秒没有收到数据会自动切换候选线路。
+- 缓存目前没有容量上限与 LRU 清理，需要时可以手动删除 `cache/objects`。
 
 ## 尚未支持
 
@@ -75,6 +83,7 @@ ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" node node_modules/elec
 
 ```bash
 npm run typecheck
+npm run test:download   # 本地 HTTP 冒烟：断点续传、SHA1、缓存硬链接、停滞切换、分主机并发
 npm run build
 npm run dist
 ```
@@ -85,7 +94,7 @@ npm run dist
 ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" npm run dist
 ```
 
-当前安装包输出：`release/CyanCraft-Launcher-0.2.0-setup.exe`。
+当前安装包输出：`release/CyanCraft-Launcher-0.2.1-setup.exe`。
 
 ## 微软正版登录配置
 
@@ -116,6 +125,7 @@ BMCLAPI 目前不托管 Java 运行时的对象文件，因此 Java 运行时会
 | 整合包实例 | `%APPDATA%\CyanCraftLauncher\instances\<id>` |
 | Java 运行时 | `%APPDATA%\CyanCraftLauncher\runtime` |
 | 版本元数据缓存 | `%APPDATA%\CyanCraftLauncher\cache` |
+| 下载内容缓存（SHA1） | `%APPDATA%\CyanCraftLauncher\cache\objects` |
 | 启动日志 | `%APPDATA%\CyanCraftLauncher\logs` |
 
 ## 项目结构

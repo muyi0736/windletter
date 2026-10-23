@@ -260,7 +260,7 @@ export function SettingsPage() {
           })}
           <div className="settings-nav-foot">
             <span>青川启动器</span>
-            <small>v{appInfo?.version ?? '0.2.0'}</small>
+            <small>v{appInfo?.version ?? '0.2.1'}</small>
           </div>
         </nav>
 

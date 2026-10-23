@@ -6,4 +6,5 @@ release3/
 vibe_images/
 handoff/
 .tmp-*
+scripts/download-smoke-test/.tmp/
 *.log
