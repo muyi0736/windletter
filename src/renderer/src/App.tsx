@@ -20,6 +20,7 @@ import { VersionPicker } from './components/VersionPicker'
 import { PresetModsModal } from './components/PresetModsModal'
 import { PresetCheckModal } from './components/PresetCheckModal'
 import { SplashScreen } from './components/SplashScreen'
+import { OnboardingGuide } from './components/OnboardingGuide'
 import { Logo } from './components/visuals'
 import { HomePage } from './pages/HomePage'
 import { HomePageClassic } from './pages/HomePageClassic'
@@ -295,6 +296,7 @@ export default function App() {
             onClose={() => setPresetManagerOpen(false)}
           />
           <PresetCheckModal />
+          <OnboardingGuide />
           <ToastStack />
         </>
       )}

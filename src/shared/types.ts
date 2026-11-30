@@ -562,6 +562,16 @@ export interface TranslationBatchResult {
   sentBytes: number
 }
 
+export interface TranslationCacheGetRequest {
+  model: string
+  texts: string[]
+}
+
+export interface TranslationCachePutRequest {
+  model: string
+  items: { text: string; translated: string }[]
+}
+
 export interface TranslationPreviewRequest {
   instanceId: string
   fileId: string
@@ -1409,6 +1419,89 @@ export interface AiConfigPatch {
   apiKey?: string | null
 }
 
+export interface AiModelListRequest {
+  baseUrl?: string
+  apiKey?: string
+}
+
+export interface AiModelListResult {
+  models: string[]
+  baseUrl: string
+}
+
+export interface LanRoom {
+  motd: string
+  address: string
+  port: number
+  lastSeen: number
+}
+
+export interface LanScanResult {
+  rooms: LanRoom[]
+  addresses: string[]
+}
+
+export interface MultiplayerInvitePayload {
+  v: 2
+  motd: string
+  host: string
+  port: number
+  network: string
+  secret: string
+  relays: string[]
+}
+
+export interface MultiplayerPeerInfo {
+  address: string
+  hostname: string
+  latencyMs: number | null
+  viaRelay: boolean
+  self: boolean
+}
+
+export type MultiplayerPhase =
+  | 'idle'
+  | 'preparing'
+  | 'waiting'
+  | 'peers'
+  | 'connecting'
+  | 'ready'
+  | 'error'
+
+export interface MultiplayerStatus {
+  phase: MultiplayerPhase
+  role: 'host' | 'guest' | null
+  detail?: string
+  peers: MultiplayerPeerInfo[]
+  startedAt?: number
+  localPort?: number
+  inviteCode?: string
+}
+
+export interface MultiplayerConfig {
+  relays: string[]
+  engineVersion: string
+  engineInstalled: boolean
+}
+
+export interface MultiplayerRelayProbe {
+  address: string
+  ok: boolean
+  latencyMs: number | null
+  error?: string
+}
+
+export interface MultiplayerHostResult {
+  code: string
+  invite: MultiplayerInvitePayload
+  status: MultiplayerStatus
+}
+
+export interface MultiplayerJoinResult {
+  localPort: number
+  invite: MultiplayerInvitePayload
+}
+
 export interface AiCause {
   title: string
   detail: string
@@ -2233,6 +2326,8 @@ export interface LauncherApi {
     glossary: () => Promise<TranslationGlossaryEntry[]>
     saveGlossary: (entries: TranslationGlossaryEntry[]) => Promise<TranslationGlossaryEntry[]>
     translate: (request: TranslationBatchRequest) => Promise<TranslationBatchResult>
+    cacheGet: (request: TranslationCacheGetRequest) => Promise<Record<string, string>>
+    cachePut: (request: TranslationCachePutRequest) => Promise<number>
     preview: (request: TranslationPreviewRequest) => Promise<TranslationPreview>
     apply: (request: TranslationApplyRequest) => Promise<TranslationApplyResult>
     enablePack: (instanceId: string) => Promise<TranslationEnablePackResult>
@@ -2310,9 +2405,23 @@ export interface LauncherApi {
     ignoreIssue: (instanceId: string, issueId: string) => Promise<void>
     clearIgnored: (instanceId: string) => Promise<void>
   }
+  lan: {
+    scan: () => Promise<LanScanResult>
+  }
+  multiplayer: {
+    getStatus: () => Promise<MultiplayerStatus>
+    getConfig: () => Promise<MultiplayerConfig>
+    setRelays: (relays: string[]) => Promise<MultiplayerConfig>
+    probeRelays: (relays: string[]) => Promise<MultiplayerRelayProbe[]>
+    startHost: (input: { port: number; motd?: string }) => Promise<MultiplayerHostResult>
+    join: (input: { code: string }) => Promise<MultiplayerJoinResult>
+    stop: () => Promise<MultiplayerStatus>
+    onStatus: (listener: (status: MultiplayerStatus) => void) => () => void
+  }
   ai: {
     getConfig: () => Promise<AiConfigView>
     updateConfig: (patch: AiConfigPatch) => Promise<AiConfigView>
+    listModels: (request?: AiModelListRequest) => Promise<AiModelListResult>
     analyze: (instanceId: string) => Promise<AiDiagnosisView>
     applyFix: (request: AiFixApplyRequest) => Promise<AiFixApplyResult>
   }

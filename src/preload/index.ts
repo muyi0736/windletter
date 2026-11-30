@@ -140,6 +140,8 @@ const api: LauncherApi = {
     glossary: () => ipcRenderer.invoke('translation:glossary'),
     saveGlossary: (entries) => ipcRenderer.invoke('translation:save-glossary', entries),
     translate: (request) => ipcRenderer.invoke('translation:translate', request),
+    cacheGet: (request) => ipcRenderer.invoke('translation:cache-get', request),
+    cachePut: (request) => ipcRenderer.invoke('translation:cache-put', request),
     preview: (request) => ipcRenderer.invoke('translation:preview', request),
     apply: (request) => ipcRenderer.invoke('translation:apply', request),
     enablePack: (instanceId) => ipcRenderer.invoke('translation:enable-pack', instanceId)
@@ -233,9 +235,29 @@ const api: LauncherApi = {
       ipcRenderer.invoke('diagnostics:ignore-issue', instanceId, issueId),
     clearIgnored: (instanceId) => ipcRenderer.invoke('diagnostics:clear-ignored', instanceId)
   },
+  lan: {
+    scan: () => ipcRenderer.invoke('lan:scan')
+  },
+  multiplayer: {
+    getStatus: () => ipcRenderer.invoke('multiplayer:status'),
+    getConfig: () => ipcRenderer.invoke('multiplayer:get-config'),
+    setRelays: (relays) => ipcRenderer.invoke('multiplayer:set-relays', relays),
+    probeRelays: (relays) => ipcRenderer.invoke('multiplayer:probe-relays', relays),
+    startHost: (input) => ipcRenderer.invoke('multiplayer:start-host', input),
+    join: (input) => ipcRenderer.invoke('multiplayer:join', input),
+    stop: () => ipcRenderer.invoke('multiplayer:stop'),
+    onStatus: (listener) => {
+      const wrapped = (_event: Electron.IpcRendererEvent, value: unknown): void => {
+        listener(value as never)
+      }
+      ipcRenderer.on('multiplayer:status', wrapped)
+      return () => ipcRenderer.removeListener('multiplayer:status', wrapped)
+    }
+  },
   ai: {
     getConfig: () => ipcRenderer.invoke('ai:get-config'),
     updateConfig: (patch) => ipcRenderer.invoke('ai:update-config', patch),
+    listModels: (request) => ipcRenderer.invoke('ai:list-models', request),
     analyze: (instanceId) => ipcRenderer.invoke('ai:analyze', instanceId),
     applyFix: (request) => ipcRenderer.invoke('ai:apply-fix', request.instanceId, request)
   },

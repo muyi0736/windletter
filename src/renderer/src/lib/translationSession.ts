@@ -20,6 +20,8 @@ export interface TranslationSessionState {
   warnings: string[]
   model: string
   sentBytes: number
+  cached: number
+  etaMs: number
   error: string
 }
 
@@ -35,6 +37,8 @@ const initial: TranslationSessionState = {
   warnings: [],
   model: '',
   sentBytes: 0,
+  cached: 0,
+  etaMs: 0,
   error: ''
 }
 
@@ -104,6 +108,16 @@ function segmentsOf(
     )
 }
 
+function normalizePhrase(value: string): string {
+  return value.toLowerCase().replace(/\s+/g, ' ').trim()
+}
+
+// A glossary target is only safe to apply verbatim when the source carries no
+// placeholders/ids/numbers that the target must echo.
+function hasProtected(value: string): boolean {
+  return /[\d%{}§\r\n]|https?:\/\//i.test(value)
+}
+
 async function run(
   instanceId: string,
   scan: TranslationScanResult,
@@ -129,6 +143,8 @@ async function run(
       busy: false,
       phase: 'review',
       progress: { done: 0, total: 0 },
+      cached: 0,
+      etaMs: 0,
       error: ''
     })
     return
@@ -146,6 +162,8 @@ async function run(
       busy: false,
       phase: 'review',
       progress: { done: 0, total: 0 },
+      cached: 0,
+      etaMs: 0,
       error: ''
     })
     return
@@ -163,75 +181,172 @@ async function run(
     warnings: [],
     model: '',
     sentBytes: 0,
+    cached: 0,
+    etaMs: 0,
     error: ''
   })
 
   const translations = existingTranslations
   const failed = new Set(existingFailed)
   const warnings: string[] = []
+  const total = pending.length
+  const totalChars = pending.reduce((sum, segment) => sum + segment.source.length, 0)
   let done = 0
+  let doneChars = 0
+  let cached = 0
+  let etaMs = 0
   let bytes = 0
   let model = ''
   let stopped = false
+  const startedAt = Date.now()
+  const cacheModel = scan.aiModel || 'default'
+  const refreshEta = (): void => {
+    const elapsed = Date.now() - startedAt
+    etaMs =
+      doneChars > 0 && totalChars > doneChars
+        ? Math.round((elapsed / doneChars) * (totalChars - doneChars))
+        : 0
+  }
   const glossaryIndex = buildGlossaryIndex(glossary)
-  for (const batch of chunkItems(pending)) {
-    if (cancelRequested || generation !== currentGeneration) {
-      stopped = true
-      break
+
+  // 1) exact glossary hits: no AI needed
+  const remaining: TranslationSegmentView[] = []
+  for (const segment of pending) {
+    const entry = glossaryIndex.entries.get(normalizePhrase(segment.source))
+    if (entry && !hasProtected(segment.source)) {
+      translations[segment.id] = entry.target
+      failed.delete(segment.id)
+      done += 1
+      doneChars += segment.source.length
+      cached += 1
+    } else {
+      remaining.push(segment)
     }
-    try {
-      const result = await window.ccl.translation.translate({
-        instanceId,
-        glossary: selectRelevantGlossary(
-          glossaryIndex,
-          batch.map((segment) => segment.source)
-        ),
-        items: batch.map((segment) => ({
-          id: segment.id,
-          text: segment.source,
-          field: `${segment.fileId} · ${segment.field}`,
-          kind: segment.kind
-        }))
-      })
-      const got = new Set<string>()
-      for (const item of result.items) {
-        translations[item.id] = item.text
-        failed.delete(item.id)
-        got.add(item.id)
-      }
-      for (const segment of batch) {
-        if (!got.has(segment.id)) failed.add(segment.id)
-      }
-      warnings.push(...result.warnings)
-      bytes += result.sentBytes
-      if (result.model) model = result.model
-    } catch (cause) {
-      for (const segment of batch) failed.add(segment.id)
-      if (generation !== currentGeneration) return
-      const message = cause instanceof Error ? cause.message : '翻译请求失败'
-      set({
-        translations: { ...translations },
-        failed: [...failed],
-        busy: false,
-        phase: 'review',
-        warnings: [...new Set(warnings)].slice(0, 8),
-        model,
-        sentBytes: bytes,
-        error: message
-      })
-      useLauncher.getState().toast('error', '汉化翻译中断', message)
-      return
-    }
-    done += batch.length
+  }
+
+  // 2) dedupe identical source strings for the rest
+  const groups = new Map<string, TranslationSegmentView[]>()
+  for (const segment of remaining) {
+    const list = groups.get(segment.source)
+    if (list) list.push(segment)
+    else groups.set(segment.source, [segment])
+  }
+
+  // 3) persistent cache lookup (cross-session / cross-instance)
+  const uniqueTexts = [...groups.keys()]
+  for (let start = 0; start < uniqueTexts.length; start += 1200) {
     if (generation !== currentGeneration) return
+    const chunk = uniqueTexts.slice(start, start + 1200)
+    let hits: Record<string, string> = {}
+    try {
+      hits = await window.ccl.translation.cacheGet({ model: cacheModel, texts: chunk })
+    } catch {
+      hits = {}
+    }
+    for (const [text, translated] of Object.entries(hits)) {
+      const list = groups.get(text)
+      if (!list || !translated) continue
+      for (const segment of list) {
+        translations[segment.id] = translated
+        failed.delete(segment.id)
+        done += 1
+        doneChars += segment.source.length
+      }
+      cached += list.length
+      groups.delete(text)
+    }
+    refreshEta()
     set({
       translations: { ...translations },
       failed: [...failed],
-      progress: { done, total: pending.length },
-      warnings: [...new Set(warnings)].slice(0, 8),
-      model,
-      sentBytes: bytes
+      progress: { done, total },
+      cached,
+      etaMs
     })
+  }
+
+  if (done < total) {
+    const reps = [...groups.values()].map((list) => list[0])
+    for (const batch of chunkItems(reps)) {
+      if (cancelRequested || generation !== currentGeneration) {
+        stopped = true
+        break
+      }
+      try {
+        const result = await window.ccl.translation.translate({
+          instanceId,
+          glossary: selectRelevantGlossary(
+            glossaryIndex,
+            batch.map((segment) => segment.source)
+          ),
+          items: batch.map((segment) => ({
+            id: segment.id,
+            text: segment.source,
+            field: `${segment.fileId} · ${segment.field}`,
+            kind: segment.kind
+          }))
+        })
+        const byId = new Map(result.items.map((item) => [item.id, item.text]))
+        const cacheItems: { text: string; translated: string }[] = []
+        for (const rep of batch) {
+          const list = groups.get(rep.source) ?? [rep]
+          const text = byId.get(rep.id)
+          if (!text) {
+            for (const segment of list) failed.add(segment.id)
+            continue
+          }
+          for (const segment of list) {
+            translations[segment.id] = text
+            failed.delete(segment.id)
+            done += 1
+            doneChars += segment.source.length
+          }
+          cacheItems.push({ text: rep.source, translated: text })
+        }
+        if (cacheItems.length > 0) {
+          try {
+            await window.ccl.translation.cachePut({ model: cacheModel, items: cacheItems })
+          } catch {
+            /* cache is best-effort */
+          }
+        }
+        warnings.push(...result.warnings)
+        bytes += result.sentBytes
+        if (result.model) model = result.model
+      } catch (cause) {
+        for (const rep of batch) {
+          for (const segment of groups.get(rep.source) ?? [rep]) failed.add(segment.id)
+        }
+        if (generation !== currentGeneration) return
+        const message = cause instanceof Error ? cause.message : '翻译请求失败'
+        set({
+          translations: { ...translations },
+          failed: [...failed],
+          busy: false,
+          phase: 'review',
+          warnings: [...new Set(warnings)].slice(0, 8),
+          model,
+          sentBytes: bytes,
+          cached,
+          etaMs: 0,
+          error: message
+        })
+        useLauncher.getState().toast('error', '汉化翻译中断', message)
+        return
+      }
+      refreshEta()
+      if (generation !== currentGeneration) return
+      set({
+        translations: { ...translations },
+        failed: [...failed],
+        progress: { done, total },
+        warnings: [...new Set(warnings)].slice(0, 8),
+        model,
+        sentBytes: bytes,
+        cached,
+        etaMs
+      })
+    }
   }
 
   if (generation !== currentGeneration) return
@@ -240,10 +355,12 @@ async function run(
     failed: [...failed],
     busy: false,
     phase: 'review',
-    progress: { done, total: pending.length },
+    progress: { done, total },
     warnings: [...new Set(warnings)].slice(0, 8),
     model,
     sentBytes: bytes,
+    cached,
+    etaMs: 0,
     error: ''
   })
   const translated = Object.keys(translations).length
@@ -252,7 +369,9 @@ async function run(
     .toast(
       stopped ? 'info' : failed.size > 0 ? 'info' : 'success',
       stopped ? '汉化翻译已暂停' : '汉化翻译完成',
-      `${translated} 条已翻译${failed.size > 0 ? `，${failed.size} 条保留原文` : ''}`
+      `${translated} 条已翻译${cached > 0 ? `（术语/缓存命中 ${cached} 条）` : ''}${
+        failed.size > 0 ? `，${failed.size} 条保留原文` : ''
+      }`
     )
 }
 

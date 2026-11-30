@@ -90,6 +90,34 @@ function sanitizeGlossary(raw: unknown): TranslationGlossaryEntry[] {
   return entries
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+function glossaryMisses(
+  source: string,
+  translated: string,
+  glossary: TranslationGlossaryEntry[]
+): string[] {
+  const misses: string[] = []
+  const lowerSource = source.toLowerCase()
+  const lowerTranslated = translated.toLowerCase()
+  for (const entry of glossary) {
+    const term = entry.source.trim()
+    const target = entry.target.trim()
+    if (term.length < 3 || !target) continue
+    const lowerTerm = term.toLowerCase()
+    const present = /^[a-z0-9 ._-]+$/i.test(term)
+      ? new RegExp(`\\b${escapeRegExp(lowerTerm)}\\b`, 'i').test(lowerSource)
+      : lowerSource.includes(lowerTerm)
+    if (!present) continue
+    if (lowerTranslated.includes(target.toLowerCase())) continue
+    misses.push(`术语「${term}」建议译作「${target}」`)
+    if (misses.length >= 2) break
+  }
+  return misses
+}
+
 async function requestTranslations(
   endpoint: string,
   key: string | null,
@@ -205,6 +233,10 @@ export async function translateBatch(
       if (text.length > Math.max(2000, item.text.length * 6)) {
         warnings.push(`${item.field ?? item.id}：译文异常过长，已保留原文`)
         continue
+      }
+      const misses = glossaryMisses(item.text, text, glossary)
+      if (misses.length > 0) {
+        warnings.push(`${item.field ?? item.id}：${misses.join('；')}`)
       }
       accepted.set(item.id, text)
     }

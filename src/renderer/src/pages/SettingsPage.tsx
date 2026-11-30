@@ -33,7 +33,7 @@ import {
   Wrench,
   X
 } from 'lucide-react'
-import type { AccentName, HomeLayout, ThemeMode } from '@shared/types'
+import type { AccentName, AiConfigPatch, AiConfigView, HomeLayout, ThemeMode } from '@shared/types'
 import { useLauncher } from '../store'
 import { applyAccent, applyTheme, customBackgroundUrls } from '../lib/appearance'
 import { cleanError, formatBytes, formatMemory, javaRequirement, loaderLabel } from '../lib/format'
@@ -60,6 +60,7 @@ type SectionKey =
   | 'download'
   | 'worlds'
   | 'performance'
+  | 'ai'
   | 'appearance'
   | 'account'
 
@@ -70,6 +71,7 @@ const NAV: { key: SectionKey; label: string; icon: typeof SlidersHorizontal }[] 
   { key: 'download', label: '下载设置', icon: Download },
   { key: 'worlds', label: '备份管理', icon: Archive },
   { key: 'performance', label: '性能', icon: MemoryStick },
+  { key: 'ai', label: 'AI 配置', icon: Sparkles },
   { key: 'appearance', label: '外观主题', icon: Palette },
   { key: 'account', label: '账户与登录', icon: ShieldCheck }
 ]
@@ -185,6 +187,20 @@ export function SettingsPage() {
   const [cfBase, setCfBase] = useState('')
   const [cfError, setCfError] = useState('')
   const [savingCf, setSavingCf] = useState(false)
+  const [aiConfig, setAiConfig] = useState<AiConfigView | null>(null)
+  const [aiForm, setAiForm] = useState({
+    enabled: false,
+    baseUrl: '',
+    model: '',
+    apiKey: ''
+  })
+  const [aiSaving, setAiSaving] = useState(false)
+  const [aiError, setAiError] = useState('')
+  const [aiModels, setAiModels] = useState<string[]>([])
+  const [aiModelsLoading, setAiModelsLoading] = useState(false)
+  const [aiModelsError, setAiModelsError] = useState('')
+  const [aiManualModel, setAiManualModel] = useState(true)
+  const aiAutoFetched = useRef(false)
   const [releasingMemory, setReleasingMemory] = useState(false)
   const [proxyValue, setProxyValue] = useState('')
   const [elevatingMemory, setElevatingMemory] = useState(false)
@@ -235,6 +251,93 @@ export function SettingsPage() {
     setCfKey(settings?.curseForgeApiKey ?? '')
     setCfBase(settings?.curseForgeApiBase ?? 'https://api.curseforge.com')
   }, [settings?.curseForgeApiKey, settings?.curseForgeApiBase])
+
+  useEffect(() => {
+    let alive = true
+    window.ccl.ai
+      .getConfig()
+      .then((config) => {
+        if (!alive) return
+        setAiConfig(config)
+        setAiForm({
+          enabled: config.enabled,
+          baseUrl: config.baseUrl,
+          model: config.model,
+          apiKey: ''
+        })
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const fetchAiModels = async (): Promise<void> => {
+    if (aiModelsLoading) return
+    setAiModelsLoading(true)
+    setAiModelsError('')
+    try {
+      const baseUrl = aiForm.baseUrl.trim()
+      if (!baseUrl) throw new Error('请先填写服务地址')
+      const result = await window.ccl.ai.listModels({
+        baseUrl,
+        apiKey: aiForm.apiKey.trim() || undefined
+      })
+      setAiModels(result.models)
+      setAiManualModel(false)
+      toast('success', '已拉取模型列表', `${result.models.length} 个模型`)
+    } catch (cause) {
+      setAiModelsError(cleanError(cause))
+    } finally {
+      setAiModelsLoading(false)
+    }
+  }
+
+  useEffect(() => {
+    if (activeSection !== 'ai' || aiAutoFetched.current || !aiConfig) return
+    if (!aiConfig.baseUrl.trim()) return
+    aiAutoFetched.current = true
+    void fetchAiModels()
+  }, [activeSection, aiConfig])
+
+  const saveAiConfig = async (): Promise<void> => {
+    setAiSaving(true)
+    setAiError('')
+    try {
+      const patch: AiConfigPatch = {
+        enabled: aiForm.enabled,
+        baseUrl: aiForm.baseUrl.trim(),
+        model: aiForm.model.trim()
+      }
+      if (aiForm.apiKey.trim()) patch.apiKey = aiForm.apiKey.trim()
+      const next = await window.ccl.ai.updateConfig(patch)
+      setAiConfig(next)
+      setAiForm((form) => ({ ...form, apiKey: '' }))
+      toast(
+        'success',
+        'AI 配置已保存',
+        next.enabled ? 'AI 辅助已启用' : 'AI 辅助已关闭'
+      )
+    } catch (cause) {
+      setAiError(cleanError(cause))
+    } finally {
+      setAiSaving(false)
+    }
+  }
+
+  const clearAiKey = async (): Promise<void> => {
+    setAiSaving(true)
+    setAiError('')
+    try {
+      const next = await window.ccl.ai.updateConfig({ apiKey: null })
+      setAiConfig(next)
+      toast('success', '已清除 AI API Key')
+    } catch (cause) {
+      setAiError(cleanError(cause))
+    } finally {
+      setAiSaving(false)
+    }
+  }
 
   if (!settings) return null
 
@@ -675,6 +778,20 @@ export function SettingsPage() {
                 label="崩溃自动诊断"
                 onChange={(checked) => void patchSettings({ crashAutoAssist: checked })}
               />
+            </SettingsRow>
+
+            <SettingsRow
+              title="使用指引"
+              description="重新查看首次进入时的功能导览：目录与 Java、导入整合包、启动、独有工具、联机与 AI"
+            >
+              <button
+                type="button"
+                className="button button--soft button--sm"
+                onClick={() => window.dispatchEvent(new CustomEvent('ccl:onboarding'))}
+              >
+                <Sparkles size={13} />
+                查看使用指引
+              </button>
             </SettingsRow>
           </SettingsSection>
 
@@ -1264,6 +1381,161 @@ export function SettingsPage() {
                   {elevatingMemory ? <Spinner size={13} /> : <ShieldCheck size={13} />}
                   深度清理（管理员）
                 </button>
+              </div>
+            </SettingsRow>
+          </SettingsSection>
+
+          <SettingsSection
+            id="ai"
+            icon={<Sparkles size={18} />}
+            title="AI 配置"
+            subtitle="翻译、故障诊断等服务共用这一份配置；关闭后全部本地运行"
+          >
+            <SettingsRow
+              title="启用 AI 辅助"
+              description="关闭时不会发起任何 AI 请求，翻译与诊断都走本地"
+            >
+              <Switch
+                checked={aiForm.enabled}
+                label="启用 AI 辅助"
+                onChange={(enabled) => setAiForm((form) => ({ ...form, enabled }))}
+              />
+            </SettingsRow>
+            <SettingsRow
+              wide
+              title="服务与模型"
+              description="OpenAI 兼容接口；本地 Ollama 可以留空 API Key"
+            >
+              <div className="curseforge-config">
+                <label className="form-field">
+                  <span className="form-label">服务地址</span>
+                  <div className="text-input">
+                    <Globe size={13} />
+                    <input
+                      value={aiForm.baseUrl}
+                      placeholder="https://api.example.com/v1"
+                      spellCheck={false}
+                      onChange={(event) =>
+                        setAiForm((form) => ({ ...form, baseUrl: event.target.value }))
+                      }
+                    />
+                  </div>
+                </label>
+                <div className="form-field">
+                  <span className="form-label">模型</span>
+                  {aiModels.length > 0 && !aiManualModel ? (
+                    <div className="text-input">
+                      <Sparkles size={13} />
+                      <select
+                        value={aiForm.model}
+                        onChange={(event) =>
+                          setAiForm((form) => ({ ...form, model: event.target.value }))
+                        }
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          outline: 'none',
+                          width: '100%',
+                          font: 'inherit',
+                          color: 'inherit'
+                        }}
+                      >
+                        {!aiModels.includes(aiForm.model) && aiForm.model && (
+                          <option value={aiForm.model}>{aiForm.model}（当前）</option>
+                        )}
+                        {aiModels.map((model) => (
+                          <option key={model} value={model}>
+                            {model}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="text-input">
+                      <Sparkles size={13} />
+                      <input
+                        value={aiForm.model}
+                        placeholder="deepseek-chat"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          setAiForm((form) => ({ ...form, model: event.target.value }))
+                        }
+                      />
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                    <button
+                      type="button"
+                      className="button button--soft button--sm"
+                      disabled={aiModelsLoading || !aiForm.baseUrl.trim()}
+                      onClick={() => void fetchAiModels()}
+                    >
+                      {aiModelsLoading ? <Spinner size={12} /> : <RefreshCw size={12} />}
+                      {aiModels.length > 0 ? '重新拉取' : '拉取模型'}
+                    </button>
+                    {aiModels.length > 0 && (
+                      <button
+                        type="button"
+                        className="button button--ghost button--sm"
+                        onClick={() => setAiManualModel((value) => !value)}
+                      >
+                        {aiManualModel ? '从列表选择' : '手动输入'}
+                      </button>
+                    )}
+                  </div>
+                  {aiModelsError && <span className="form-error">{aiModelsError}</span>}
+                  {aiModels.length > 0 && !aiManualModel && (
+                    <span className="form-hint">共 {aiModels.length} 个模型，按名称排序。</span>
+                  )}
+                </div>
+                <label className="form-field">
+                  <span className="form-label">API Key</span>
+                  <div className="text-input">
+                    <KeyRound size={13} />
+                    <input
+                      type="password"
+                      value={aiForm.apiKey}
+                      spellCheck={false}
+                      placeholder={
+                        aiConfig?.hasKey ? '已保存，留空不修改' : '本地 Ollama 可留空'
+                      }
+                      onChange={(event) =>
+                        setAiForm((form) => ({ ...form, apiKey: event.target.value }))
+                      }
+                    />
+                  </div>
+                </label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <button
+                    type="button"
+                    className="button button--soft button--sm"
+                    disabled={aiSaving || !aiForm.baseUrl.trim() || !aiForm.model.trim()}
+                    onClick={() => void saveAiConfig()}
+                  >
+                    {aiSaving ? <Spinner size={13} /> : <Check size={13} />}
+                    保存 AI 配置
+                  </button>
+                  {aiConfig?.hasKey && (
+                    <button
+                      type="button"
+                      className="button button--ghost button--sm"
+                      disabled={aiSaving}
+                      onClick={() => void clearAiKey()}
+                    >
+                      清除 API Key
+                    </button>
+                  )}
+                </div>
+                {aiError && <span className="form-error">{aiError}</span>}
+                {aiConfig && !aiConfig.encryption && (
+                  <span className="form-hint">
+                    系统加密不可用，API Key 无法安全保存；仍可使用无需 Key 的本地 Ollama。
+                  </span>
+                )}
+                <span className="form-hint">
+                  配置加密保存在本机，翻译与故障医生共用。
+                  {aiConfig?.hasKey ? '已保存 API Key。' : '尚未保存 API Key。'}
+                </span>
               </div>
             </SettingsRow>
           </SettingsSection>

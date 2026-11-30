@@ -302,6 +302,11 @@ export function MorePage() {
               </li>
               <li>
                 <Boxes size={14} />
+                月月月联机的交互思路参考了 <strong>Campfire</strong>（Xocio，GPL-3.0），未使用或分发其代码。
+                跨网络联机由 <strong>EasyTier</strong>（LGPL-3.0）以独立进程提供，运行时从官方 Release 下载。
+              </li>
+              <li>
+                <Boxes size={14} />
                 使用 Electron、React、TypeScript、Vite、Zustand 与 Lucide 构建。
               </li>
               <li>

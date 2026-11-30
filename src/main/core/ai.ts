@@ -178,3 +178,52 @@ export async function getAiRuntimeConfig(): Promise<AiRuntimeConfig> {
     key
   }
 }
+
+export async function listAiModels(
+  raw: { baseUrl?: unknown; apiKey?: unknown } = {}
+): Promise<{ models: string[]; baseUrl: string }> {
+  const runtime = await getAiRuntimeConfig()
+  const baseUrl = normalizeBaseUrl(raw.baseUrl) ?? runtime.baseUrl
+  const typedKey = typeof raw.apiKey === 'string' ? raw.apiKey.trim() : ''
+  const key = typedKey || runtime.key
+  const endpoint = `${baseUrl.replace(/\/+$/, '')}/models`
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 30_000)
+  let response: Response
+  try {
+    response = await fetch(endpoint, {
+      headers: { ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+      signal: controller.signal
+    })
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('拉取模型列表超时')
+    throw new Error(`无法连接模型服务：${error instanceof Error ? error.message : '网络错误'}`)
+  } finally {
+    clearTimeout(timer)
+  }
+  const text = await response.text()
+  if (!response.ok) throw new Error(`模型列表返回 ${response.status}：${text.slice(0, 240)}`)
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error('模型服务没有返回 JSON')
+  }
+  const value = parsed as { data?: unknown; models?: unknown }
+  const list = Array.isArray(value.data) ? value.data : Array.isArray(value.models) ? value.models : []
+  const models: string[] = []
+  const seen = new Set<string>()
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const entry = item as Record<string, unknown>
+    const id =
+      typeof entry.id === 'string' ? entry.id : typeof entry.name === 'string' ? entry.name : ''
+    const name = id.trim()
+    if (!name || seen.has(name)) continue
+    seen.add(name)
+    models.push(name)
+  }
+  models.sort((a, b) => a.localeCompare(b))
+  if (models.length === 0) throw new Error('服务没有返回可用模型')
+  return { models, baseUrl }
+}

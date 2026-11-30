@@ -429,7 +429,7 @@ export function TranslationModal({
   const startTranslate = () => {
     if (!scan || !instanceId) return
     if (!scan.aiEnabled) {
-      setError('AI 辅助还没有启用，请先到「设置 → AI 辅助」配置服务')
+      setError('AI 辅助还没有启用，请先到「设置 → AI 配置」配置服务')
       return
     }
     if (pendingTranslateSegments.length === 0) return
@@ -527,6 +527,12 @@ export function TranslationModal({
   )
   const progressPercent =
     progress.total > 0 ? Math.round((progress.done / progress.total) * 100) : 0
+  const formatEta = (ms: number): string => {
+    const seconds = Math.max(1, Math.round(ms / 1000))
+    if (seconds < 60) return `${seconds}s`
+    const minutes = Math.floor(seconds / 60)
+    return `${minutes}分${seconds % 60}秒`
+  }
 
   return (
     <>
@@ -544,6 +550,7 @@ export function TranslationModal({
             <div className="translation-footer-stats">
               <span>{selectedFiles.length} 个文件</span>
               <span>{translatedCount} 条已翻译</span>
+              {session.cached > 0 && <span>术语/缓存命中 {session.cached} 条</span>}
               {failedSegments.length > 0 && <span className="is-warn">{failedSegments.length} 条失败</span>}
               {scan && <span>{scan.totals.characters.toLocaleString('zh-CN')} 字符</span>}
               {modelNote && <span>{modelNote}</span>}
@@ -558,6 +565,7 @@ export function TranslationModal({
                 <>
                   <span className="translation-progress-text">
                     {progress.done}/{progress.total}
+                    {session.etaMs > 0 ? ` · 预计剩余 ${formatEta(session.etaMs)}` : ''}
                   </span>
                   <ProgressBar percent={progressPercent} size="sm" />
                   <button
@@ -710,7 +718,7 @@ export function TranslationModal({
             <div className="translation-warning">
               <AlertTriangle size={13} />
               <span>
-                还没有启用 AI 翻译。术语表可以先编辑；到「设置 → AI 辅助」启用服务后重新扫描即可开始翻译。
+                还没有启用 AI 翻译。术语表可以先编辑；到「设置 → AI 配置」启用服务后重新扫描即可开始翻译。
               </span>
             </div>
           )}
@@ -797,7 +805,10 @@ export function TranslationModal({
                     <small>支持 FTB Quests、模组 jar、帕秋莉手册、光影 lang 和 TOML/CFG 配置注释。</small>
                   </div>
                 ) : (
-                  filteredFiles.map((file) => (
+                  filteredFiles.map((file) => {
+                    const fileTranslated = file.segments.filter((segment) => translations[segment.id]).length
+                    const fileFailed = file.segments.filter((segment) => failed.has(segment.id)).length
+                    return (
                     <button
                       type="button"
                       key={file.id}
@@ -822,7 +833,8 @@ export function TranslationModal({
                         <strong>{file.path.split('/').pop()}</strong>
                         <span>{file.sourceLabel ?? file.path}</span>
                         <span className="translation-file-meta">
-                          {KIND_LABEL[file.kind]} · {file.segments.length} 条
+                          {KIND_LABEL[file.kind]} · {fileTranslated}/{file.segments.length} 条
+                          {fileFailed > 0 ? ` · ${fileFailed} 失败` : ''}
                           {file.targetPath && ` → ${file.targetPath}`}
                         </span>
                       </span>
@@ -837,7 +849,8 @@ export function TranslationModal({
                         {file.warnings.length > 0 && <span className="translation-file-warn">{file.warnings.length} 警告</span>}
                       </span>
                     </button>
-                  ))
+                    )
+                  })
                 )}
               </div>
             </aside>
