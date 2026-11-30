@@ -345,7 +345,7 @@ export function KubeJsQaPanel({
                 </button>
               ))}
             </div>
-            <small>AI 未启用时会显示本地检索结果；需要时请到「设置 → AI 辅助」启用。</small>
+            <small>AI 未启用时会显示本地检索结果；需要时请到「设置 → AI 配置」启用。</small>
           </div>
         ) : (
           turns.map((turn) => (

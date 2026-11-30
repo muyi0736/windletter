@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowUpRight,
   Copy,
+  Globe2,
   Pencil,
   Plus,
   RefreshCw,
@@ -13,7 +14,15 @@ import {
   Wifi,
   WifiOff
 } from 'lucide-react'
-import type { ServerPlayerSample, ServerStatus, ServerView } from '@shared/types'
+import type {
+  LanRoom,
+  MultiplayerConfig,
+  MultiplayerRelayProbe,
+  MultiplayerStatus,
+  ServerPlayerSample,
+  ServerStatus,
+  ServerView
+} from '@shared/types'
 import { useLauncher } from '../store'
 import { cleanError, loaderLabel } from '../lib/format'
 import { copyText } from '../lib/clipboard'
@@ -24,6 +33,35 @@ import { ServerMotd } from '../components/ServerMotd'
 import { PlayerAvatar } from '../components/visuals'
 
 const REFRESH_INTERVAL = 60_000
+
+function encodeLanInvite(room: LanRoom): string {
+  const raw = `${room.address}:${room.port}|${room.motd}`
+  const bytes = new TextEncoder().encode(raw)
+  let binary = ''
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return `YYY1-${btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')}`
+}
+
+function decodeLanInvite(
+  code: string
+): { host: string; port: number; name?: string } | null {
+  const raw = code.trim()
+  if (!raw.startsWith('YYY1-')) return null
+  try {
+    const base64 = raw.slice(5).replace(/-/g, '+').replace(/_/g, '/')
+    const binary = atob(base64)
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
+    const text = new TextDecoder().decode(bytes)
+    const [address, motd] = text.split('|')
+    const match = /^(.+):(\d+)$/.exec(address)
+    if (!match) return null
+    const port = Number(match[2])
+    if (!Number.isInteger(port) || port <= 0 || port > 65535) return null
+    return { host: match[1], port, name: motd || undefined }
+  } catch {
+    return null
+  }
+}
 
 export function ServersPage() {
   const servers = useLauncher((state) => state.servers)
@@ -38,6 +76,7 @@ export function ServersPage() {
   const removeServer = useLauncher((state) => state.removeServer)
   const setPage = useLauncher((state) => state.setPage)
   const toast = useLauncher((state) => state.toast)
+  const selectedInstanceId = useLauncher((state) => state.selectedInstanceId)
 
   const [modalOpen, setModalOpen] = useState(false)
   const [editing, setEditing] = useState<ServerView | null>(null)
@@ -45,6 +84,25 @@ export function ServersPage() {
   const [deleting, setDeleting] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [probingId, setProbingId] = useState<string | null>(null)
+  const [lanRooms, setLanRooms] = useState<LanRoom[]>([])
+  const [lanScanning, setLanScanning] = useState(false)
+  const [lanInviteOpen, setLanInviteOpen] = useState(false)
+  const [lanInvite, setLanInvite] = useState('')
+  const [lanError, setLanError] = useState('')
+  const [wanOpen, setWanOpen] = useState(false)
+  const [wanStatus, setWanStatus] = useState<MultiplayerStatus>({
+    phase: 'idle',
+    role: null,
+    peers: []
+  })
+  const [wanConfig, setWanConfig] = useState<MultiplayerConfig | null>(null)
+  const [wanRelays, setWanRelays] = useState('')
+  const [wanCode, setWanCode] = useState('')
+  const [wanJoinCode, setWanJoinCode] = useState('')
+  const [wanPort, setWanPort] = useState('')
+  const [wanBusy, setWanBusy] = useState(false)
+  const [wanError, setWanError] = useState('')
+  const [wanProbes, setWanProbes] = useState<MultiplayerRelayProbe[]>([])
 
   const launchActive =
     launch.status === 'preparing' || launch.status === 'starting' || launch.status === 'running'
@@ -88,6 +146,208 @@ export function ServersPage() {
     setEditing(null)
     setModalOpen(true)
   }
+
+  const scanLan = async (): Promise<void> => {
+    setLanScanning(true)
+    setLanError('')
+    try {
+      const result = await window.ccl.lan.scan()
+      setLanRooms(result.rooms)
+      if (result.rooms.length === 0) {
+        setLanError('没有发现局域网世界：房主需要先在游戏里「对局域网开放」。')
+      }
+    } catch (cause) {
+      setLanError(cleanError(cause))
+    } finally {
+      setLanScanning(false)
+    }
+  }
+
+  const joinLanRoom = async (host: string, port: number, name?: string): Promise<void> => {
+    const instanceId = selectedInstanceId ?? instances[0]?.id
+    if (!instanceId) {
+      toast('info', '先在实例页选择一个实例', '联机需要一个已安装实例来启动')
+      return
+    }
+    try {
+      await window.ccl.instances.launch(instanceId, { server: { host, port, name } })
+      setPage('home')
+      toast('success', '正在进入局域网世界', `${host}:${port}`)
+    } catch (cause) {
+      toast('error', '无法进入房间', cleanError(cause))
+    }
+  }
+
+  const joinByInvite = (): void => {
+    const room = decodeLanInvite(lanInvite)
+    if (!room) {
+      setLanError('邀请码无效或已损坏')
+      return
+    }
+    setLanError('')
+    void joinLanRoom(room.host, room.port, room.name)
+  }
+
+  const copyLanInvite = async (room: LanRoom): Promise<void> => {
+    const code = encodeLanInvite(room)
+    await copyText(code)
+    toast('success', '邀请码已复制', code)
+  }
+
+  useEffect(() => {
+    let alive = true
+    const apply = (value: MultiplayerStatus): void => {
+      setWanStatus(value)
+      if (value.inviteCode) setWanCode(value.inviteCode)
+    }
+    void window.ccl.multiplayer.getStatus().then((value) => {
+      if (alive) apply(value)
+    })
+    const off = window.ccl.multiplayer.onStatus(apply)
+    return () => {
+      alive = false
+      off()
+    }
+  }, [])
+
+  const openWan = (): void => {
+    setWanOpen(true)
+    if (!wanConfig) {
+      void window.ccl.multiplayer.getConfig().then((config) => {
+        setWanConfig(config)
+        setWanRelays(config.relays.join(' '))
+      })
+    }
+  }
+
+  const wanPortValue = (): number => {
+    const fromRoom = lanRooms[0]?.port ?? 0
+    const typed = Number(wanPort)
+    if (Number.isInteger(typed) && typed > 0 && typed <= 65535) return typed
+    return fromRoom
+  }
+
+  const createWanRoom = async (): Promise<void> => {
+    const port = wanPortValue()
+    if (!port) {
+      setWanError('先扫描到一个局域网房间，或手动填写游戏端口')
+      return
+    }
+    setWanBusy(true)
+    setWanError('')
+    try {
+      const result = await window.ccl.multiplayer.startHost({
+        port,
+        motd: lanRooms[0]?.motd ?? '月月月联机房间'
+      })
+      setWanCode(result.code)
+      setWanStatus(result.status)
+      toast('success', '联机房间已创建', `端口 ${port}，把邀请码发给好友`)
+    } catch (cause) {
+      setWanError(cleanError(cause))
+    } finally {
+      setWanBusy(false)
+    }
+  }
+
+  const copyWanCode = (): void => {
+    if (!wanCode) return
+    void copyText(wanCode)
+      .then(() => toast('success', '邀请码已复制', '好友粘贴到跨网络联机里即可加入'))
+      .catch((error) => toast('error', '复制失败', cleanError(error)))
+  }
+
+  const stopWanRoom = async (): Promise<void> => {
+    setWanBusy(true)
+    try {
+      const value = await window.ccl.multiplayer.stop()
+      setWanStatus(value)
+      setWanCode('')
+      toast('info', '已结束联机')
+    } catch (cause) {
+      setWanError(cleanError(cause))
+    } finally {
+      setWanBusy(false)
+    }
+  }
+
+  const joinWan = async (raw?: string): Promise<void> => {
+    const code = (raw ?? wanJoinCode).trim()
+    if (!code) {
+      setWanError('请先粘贴 YYY2- 开头的跨网络邀请码')
+      return
+    }
+    const instanceId = selectedInstanceId ?? instances[0]?.id
+    if (!instanceId) {
+      toast('info', '先在实例页选择一个实例', '联机需要一个已安装实例来启动')
+      return
+    }
+    setWanBusy(true)
+    setWanError('')
+    try {
+      const result = await window.ccl.multiplayer.join({ code })
+      setWanStatus(await window.ccl.multiplayer.getStatus())
+      await window.ccl.instances.launch(instanceId, {
+        server: { host: '127.0.0.1', port: result.localPort, name: result.invite.motd }
+      })
+      setPage('home')
+      toast('success', `正在进入「${result.invite.motd}」`, '联机期间请保持启动器运行')
+    } catch (cause) {
+      setWanError(cleanError(cause))
+    } finally {
+      setWanBusy(false)
+    }
+  }
+
+  const saveWanRelays = async (): Promise<void> => {
+    setWanBusy(true)
+    setWanError('')
+    try {
+      const next = await window.ccl.multiplayer.setRelays(wanRelays.split(/[\s,;，；]+/))
+      setWanConfig(next)
+      setWanRelays(next.relays.join(' '))
+      setWanProbes([])
+      toast('success', '共享节点已保存')
+    } catch (cause) {
+      setWanError(cleanError(cause))
+    } finally {
+      setWanBusy(false)
+    }
+  }
+
+  const probeWanRelays = async (): Promise<void> => {
+    setWanBusy(true)
+    setWanError('')
+    try {
+      const probes = await window.ccl.multiplayer.probeRelays(wanRelays.split(/[\s,;，；]+/))
+      setWanProbes(probes)
+    } catch (cause) {
+      setWanError(cleanError(cause))
+    } finally {
+      setWanBusy(false)
+    }
+  }
+
+  const wanPhaseText = (value: MultiplayerStatus): string => {
+    switch (value.phase) {
+      case 'preparing':
+        return value.detail ?? '正在准备联机引擎…'
+      case 'waiting':
+        return '房间已就绪，等待好友加入'
+      case 'peers':
+        return `已加入 ${value.peers.length} 位好友`
+      case 'connecting':
+        return value.detail ?? '正在连接房主…'
+      case 'ready':
+        return value.detail ?? '已连接'
+      case 'error':
+        return value.detail ?? '联机出错'
+      default:
+        return '未开始'
+    }
+  }
+
+  const wanActive = wanStatus.phase !== 'idle' && wanStatus.phase !== 'error'
 
   const openEdit = (server: ServerView) => {
     setEditing(server)
@@ -160,6 +420,289 @@ export function ServersPage() {
           </button>
         </div>
       </header>
+
+      <div className="servers-lan card">
+        <span className="servers-lan-icon">
+          <Wifi size={18} />
+        </span>
+        <div className="servers-lan-copy">
+          <strong>月月月联机 · 局域网</strong>
+          <span>
+            同一网络下，房主在游戏里「对局域网开放」，这里扫描到房间后复制邀请码；
+            好友粘贴邀请码即可用 Quick Play 直进。不在同一网络？用下面的跨网络联机。
+          </span>
+          {lanError && <span className="servers-lan-error">{lanError}</span>}
+        </div>
+        <div className="servers-lan-actions">
+          <button
+            type="button"
+            className="button button--primary"
+            disabled={lanScanning}
+            onClick={() => void scanLan()}
+          >
+            {lanScanning ? <Spinner size={14} /> : <Wifi size={14} />}
+            {lanScanning ? '扫描中' : '扫描局域网'}
+          </button>
+          <button
+            type="button"
+            className="button button--soft"
+            onClick={() => setLanInviteOpen((value) => !value)}
+          >
+            {lanInviteOpen ? '收起邀请码' : '加入邀请码'}
+          </button>
+        </div>
+      </div>
+
+      {lanInviteOpen && (
+        <div className="servers-lan-invite card">
+          <div className="text-input" style={{ flex: 1 }}>
+            <input
+              value={lanInvite}
+              placeholder="粘贴 YYY1- 开头的邀请码"
+              spellCheck={false}
+              onChange={(event) => setLanInvite(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') joinByInvite()
+              }}
+            />
+          </div>
+          <button type="button" className="button button--primary" onClick={joinByInvite}>
+            加入
+          </button>
+        </div>
+      )}
+
+      {lanRooms.length > 0 && (
+        <div className="servers-lan-rooms card">
+          <div className="servers-lan-rooms-head">发现 {lanRooms.length} 个局域网房间</div>
+          {lanRooms.map((room) => (
+            <div className="servers-lan-room" key={`${room.address}:${room.port}`}>
+              <div className="servers-lan-room-copy">
+                <strong>{room.motd}</strong>
+                <span>
+                  {room.address}:{room.port}
+                </span>
+              </div>
+              <button
+                type="button"
+                className="button button--soft button--sm"
+                onClick={() => void copyLanInvite(room)}
+              >
+                <Copy size={13} />
+                复制邀请码
+              </button>
+              <button
+                type="button"
+                className="button button--primary button--sm"
+                onClick={() => void joinLanRoom(room.address, room.port, room.motd)}
+              >
+                加入
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="servers-lan-hint">
+        房主：进入单人世界 → Esc → 对局域网开放 → 回到这里点「扫描局域网」。
+      </div>
+
+      <div className={`servers-wan card${wanOpen ? ' is-open' : ''}`}>
+        <div className="servers-wan-head">
+          <span className="servers-wan-icon">
+            <Globe2 size={18} />
+          </span>
+          <div className="servers-wan-copy">
+            <strong>
+              月月月联机 · 跨网络
+              <em>实验</em>
+            </strong>
+            <span>
+              不在同一网络也能进：房主创建房间，把邀请码发给好友；数据经 EasyTier 加密转发，
+              无需公网 IP。联机期间双方都要保持启动器运行。
+            </span>
+          </div>
+          <button
+            type="button"
+            className="button button--soft"
+            onClick={() => (wanOpen ? setWanOpen(false) : openWan())}
+          >
+            {wanOpen ? '收起' : '打开'}
+          </button>
+        </div>
+
+        {wanOpen && (
+          <div className="servers-wan-body">
+            {wanStatus.phase !== 'idle' && (
+              <div className={`servers-wan-status is-${wanStatus.phase}`}>
+                <span className="servers-wan-dot" />
+                <span className="servers-wan-status-text">
+                  {wanPhaseText(wanStatus)}
+                  {wanStatus.role ? (
+                    <em>{wanStatus.role === 'host' ? '房主' : '好友'}</em>
+                  ) : null}
+                </span>
+                {wanStatus.peers.length > 0 && wanStatus.role === 'host' && (
+                  <span className="servers-wan-peers">
+                    {wanStatus.peers.map((peer) => (
+                      <span key={peer.address}>
+                        {peer.address}
+                        {peer.latencyMs != null ? ` · ${peer.latencyMs}ms` : ''}
+                      </span>
+                    ))}
+                  </span>
+                )}
+                {wanActive && wanStatus.phase !== 'preparing' && (
+                  <button
+                    type="button"
+                    className="button button--soft button--sm"
+                    disabled={wanBusy}
+                    onClick={() => void stopWanRoom()}
+                  >
+                    结束联机
+                  </button>
+                )}
+              </div>
+            )}
+
+            {wanError && <div className="servers-lan-error">{wanError}</div>}
+
+            {wanActive && (
+              <div className="servers-wan-live">
+                {wanStatus.role === 'host' ? (
+                  wanCode ? (
+                    <div className="servers-wan-invite">
+                      <textarea readOnly value={wanCode} rows={4} spellCheck={false} />
+                      <div className="servers-wan-invite-actions">
+                        <button
+                          type="button"
+                          className="button button--soft button--sm"
+                          onClick={copyWanCode}
+                        >
+                          <Copy size={13} />
+                          复制邀请码
+                        </button>
+                        <span>把邀请码发给好友；邀请码等同于房间密码。</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="servers-wan-note">联机引擎准备中，完成后会显示邀请码。</div>
+                  )
+                ) : (
+                  <div className="servers-wan-note">
+                    已连接房主
+                    {wanStatus.localPort ? `（本地端口 ${wanStatus.localPort}）` : ''}
+                    ，游戏未自动进入时可在实例里连接 127.0.0.1:
+                    {wanStatus.localPort ?? '…'}。
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!wanActive && (
+              <>
+                <div className="servers-wan-grid">
+              <section className="servers-wan-block">
+                <h4>我是房主</h4>
+                <p>
+                  {lanRooms.length > 0
+                    ? `将开放「${lanRooms[0].motd}」的 ${lanRooms[0].port} 端口。`
+                    : '先扫描局域网并开好房间；也可以直接填游戏端口。'}
+                  创建后保持游戏和启动器运行，退出世界即断线。
+                </p>
+                <div className="servers-wan-inline">
+                  <div className="text-input servers-wan-port">
+                    <input
+                      value={wanPort}
+                      inputMode="numeric"
+                      placeholder={lanRooms.length > 0 ? String(lanRooms[0].port) : '游戏端口'}
+                      onChange={(event) => setWanPort(event.target.value.replace(/[^\d]/g, ''))}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="button button--primary button--sm"
+                    disabled={wanBusy || wanActive}
+                    onClick={() => void createWanRoom()}
+                  >
+                    {wanBusy && wanStatus.phase === 'preparing' ? <Spinner size={13} /> : null}
+                    创建房间
+                  </button>
+                </div>
+              </section>
+
+              <section className="servers-wan-block">
+                <h4>我是好友</h4>
+                <p>粘贴房主发来的 YYY2- 邀请码，连上后自动用 Quick Play 进入。</p>
+                <div className="servers-wan-inline">
+                  <div className="text-input" style={{ flex: 1 }}>
+                    <input
+                      value={wanJoinCode}
+                      placeholder="粘贴 YYY2- 开头的跨网络邀请码"
+                      spellCheck={false}
+                      onChange={(event) => setWanJoinCode(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') void joinWan()
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="button button--primary button--sm"
+                    disabled={wanBusy}
+                    onClick={() => void joinWan()}
+                  >
+                    连接
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <div className="servers-wan-relay">
+              <span>共享节点</span>
+              <div className="text-input" style={{ flex: 1 }}>
+                <input
+                  value={wanRelays}
+                  spellCheck={false}
+                  placeholder="tcp://你的共享节点:11010"
+                  onChange={(event) => setWanRelays(event.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="button button--soft button--sm"
+                disabled={wanBusy}
+                onClick={() => void saveWanRelays()}
+              >
+                保存
+              </button>
+              <button
+                type="button"
+                className="button button--soft button--sm"
+                disabled={wanBusy}
+                onClick={() => void probeWanRelays()}
+              >
+                检测
+              </button>
+            </div>
+            {wanProbes.length > 0 && (
+              <div className="servers-wan-probes">
+                {wanProbes.map((probe) => (
+                  <span key={probe.address} className={probe.ok ? 'is-ok' : 'is-bad'}>
+                    {probe.address} {probe.ok ? `${probe.latencyMs}ms` : probe.error ?? '不可用'}
+                  </span>
+                ))}
+              </div>
+            )}
+            <div className="servers-wan-foot">
+              默认使用社区公共节点；节点失效或延迟高时，换成自建的 EasyTier 共享节点。
+              引擎：EasyTier {wanConfig?.engineVersion ?? '2.6.4'}（LGPL-3.0，独立进程）。
+            </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       <div className="servers-body">
         {serversLoading && servers.length === 0 ? (

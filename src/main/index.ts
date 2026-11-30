@@ -108,7 +108,19 @@ import {
   downloadCurseForgeServerPack,
   installCurseForgeModpack
 } from './core/curseforgePack'
-import { getAiConfigView, updateAiConfig } from './core/ai'
+import { getAiConfigView, listAiModels, updateAiConfig } from './core/ai'
+import { scanLanRooms } from './core/lan'
+import {
+  getMultiplayerConfig,
+  getMultiplayerStatus,
+  joinMultiplayer,
+  probeMultiplayerRelays,
+  setMultiplayerRelays,
+  setMultiplayerSink,
+  startMultiplayerHost,
+  stopMultiplayer
+} from './core/multiplayer'
+
 import { analyzeWithAi, applyAiFix } from './core/aiDoctor'
 import {
   applyTranslation,
@@ -121,6 +133,7 @@ import {
   getTranslationGlossary,
   saveTranslationGlossary
 } from './core/translationGlossary'
+import { getCachedTranslations, putCachedTranslations } from './core/translationCache'
 import { answerKubeJsQuestion } from './core/kubeJsQa'
 import { verifyKubeJsRuntime } from './core/kubeJsRuntime'
 import { inspectServerPack, verifyServerPack } from './core/serverPackCheck'
@@ -890,6 +903,7 @@ function registerIpc(): void {
     serverPackVerifier?.abort()
     kubeJsRuntimeController?.abort()
     cancelLauncherUpdate()
+    void stopMultiplayer()
   })
   ipcMain.handle('window:minimize', () => mainWindow?.minimize())
   ipcMain.handle('window:toggle-maximize', () => {
@@ -901,6 +915,26 @@ function registerIpc(): void {
   ipcMain.handle('window:close', () => mainWindow?.close())
   ipcMain.handle('window:is-maximized', () => mainWindow?.isMaximized() ?? false)
 
+  ipcMain.handle('lan:scan', () => scanLanRooms())
+  ipcMain.handle('multiplayer:status', () => getMultiplayerStatus())
+  ipcMain.handle('multiplayer:get-config', () => getMultiplayerConfig())
+  ipcMain.handle('multiplayer:set-relays', (_event, relays: unknown) => setMultiplayerRelays(relays))
+  ipcMain.handle('multiplayer:probe-relays', (_event, relays: unknown) =>
+    probeMultiplayerRelays(relays)
+  )
+  ipcMain.handle('multiplayer:start-host', (_event, input: unknown) => {
+    const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+    const port = Number(value.port)
+    return startMultiplayerHost({
+      port,
+      motd: typeof value.motd === 'string' ? value.motd : undefined
+    })
+  })
+  ipcMain.handle('multiplayer:join', (_event, input: unknown) => {
+    const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
+    return joinMultiplayer({ code: typeof value.code === 'string' ? value.code : '' })
+  })
+  ipcMain.handle('multiplayer:stop', () => stopMultiplayer())
   ipcMain.handle('app:info', async () => {
     const settings = getSettings()
     let diskFreeGb = 0
@@ -1311,6 +1345,27 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
         ? (value.glossary as TranslationBatchRequest['glossary'])
         : []
     })
+  })
+  ipcMain.handle('translation:cache-get', (_event, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return {}
+    const value = raw as Record<string, unknown>
+    const model = typeof value.model === 'string' ? value.model.slice(0, 200) : 'default'
+    const texts = Array.isArray(value.texts)
+      ? (value.texts as unknown[]).filter((item): item is string => typeof item === 'string').slice(0, 4000)
+      : []
+    return getCachedTranslations(model, texts)
+  })
+  ipcMain.handle('translation:cache-put', (_event, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') return 0
+    const value = raw as Record<string, unknown>
+    const model = typeof value.model === 'string' ? value.model.slice(0, 200) : 'default'
+    const items = Array.isArray(value.items)
+      ? (value.items as Array<Record<string, unknown>>)
+          .filter((item) => item && typeof item.text === 'string' && typeof item.translated === 'string')
+          .map((item) => ({ text: String(item.text), translated: String(item.translated) }))
+          .slice(0, 500)
+      : []
+    return putCachedTranslations(model, items)
   })
   ipcMain.handle('translation:preview', (_event, raw: unknown) => {
     if (!raw || typeof raw !== 'object') throw new Error('无效的预览请求')
@@ -3468,6 +3523,10 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
 
   ipcMain.handle('ai:get-config', () => getAiConfigView())
   ipcMain.handle('ai:update-config', (_event, patch: unknown) => updateAiConfig(patch))
+  ipcMain.handle('ai:list-models', (_event, raw: unknown) => {
+    const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
+    return listAiModels({ baseUrl: value.baseUrl, apiKey: value.apiKey })
+  })
   ipcMain.handle('ai:analyze', async (_event, rawId: unknown) => {
     return analyzeWithAi(requireInstanceId(rawId))
   })
@@ -3736,6 +3795,7 @@ function createWindow(): void {
   })
   mainWindow = win
   allowClose = false
+  setMultiplayerSink((value) => send('multiplayer:status', value))
 
   win.once('ready-to-show', () => {
     bootLog('ready-to-show')
