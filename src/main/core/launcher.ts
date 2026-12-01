@@ -292,6 +292,33 @@ export interface LaunchGameOptions {
   server?: LaunchServerTarget | null
 }
 
+/**
+ * 新实例第一次启动时，Minecraft 默认是英文，并会弹出无障碍引导让玩家选择是否开启讲述人。
+ * 月月月是中文启动器：预置一份最小 options.txt，直接中文且关闭讲述人、跳过引导。
+ * 只在该实例还没有 options.txt 时写入，之后完全交给游戏自己保存。
+ */
+async function seedFirstRunOptions(gameDir: string): Promise<void> {
+  const optionsPath = join(gameDir, 'options.txt')
+  try {
+    await fs.access(optionsPath)
+    return
+  } catch {
+    /* 首次启动 */
+  }
+  try {
+    await fs.mkdir(gameDir, { recursive: true })
+    await fs.writeFile(
+      optionsPath,
+      ['lang:zh_cn', 'narrator:0', 'narratorHotkey:true', 'onboardAccessibility:true', ''].join(
+        '\n'
+      ),
+      { encoding: 'utf8', flag: 'wx' }
+    )
+  } catch {
+    /* 写不进去就按游戏默认来，不影响启动 */
+  }
+}
+
 export async function launchGame(
   versionId: string,
   instanceId?: string,
@@ -524,6 +551,7 @@ export async function launchGame(
     if (signal.aborted) throw new CancellationError()
     setState(session, { status: 'starting', stage: '启动游戏', message: '正在创建游戏进程', progress: 82 })
     await fs.mkdir(gameDir, { recursive: true })
+    await seedFirstRunOptions(gameDir)
     log(session, 'system', `游戏目录：${gameDir}`)
 
     const stdoutBuffer = createLineBuffer(session, 'stdout')
