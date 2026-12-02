@@ -28,6 +28,7 @@ import './styles/update-explain.css'
 import './styles/launcher-update.css'
 import './styles/translation.css'
 import './styles/refresh.css'
+import './styles/twin-archive.css'
 
 const container = document.getElementById('root')
 if (!container) throw new Error('缺少应用挂载点')

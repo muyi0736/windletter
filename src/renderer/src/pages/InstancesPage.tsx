@@ -296,7 +296,7 @@ export function InstancesPage() {
           value={tab}
           onChange={setTab}
           options={[
-            { value: 'mine', label: `我的实例 ${instances.length ? `· ${instances.length}` : ''}` }
+            { value: 'mine', label: `我的实例 ${instances.length || ''}` }
           ]}
         />
       </div>

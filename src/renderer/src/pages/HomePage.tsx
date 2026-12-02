@@ -215,9 +215,9 @@ export function HomePage() {
   const targetLoader = selectedInstance?.loader ?? selected?.loader ?? null
   const targetLastPlayed = selectedInstance?.lastPlayed ?? selected?.lastPlayed ?? null
   const targetMeta = selectedInstance
-    ? `${selectedInstance.gameVersion} · ${selectedInstance.modCount} 模组`
+    ? `${selectedInstance.gameVersion}，${selectedInstance.modCount} 个模组`
     : selected
-      ? `${selected.loader ? `${loaderLabel(selected.loader)} · ${versionTypeLabel(selected.type)}` : versionTypeLabel(selected.type)}`
+      ? `${selected.loader ? `${loaderLabel(selected.loader)}，${versionTypeLabel(selected.type)}` : versionTypeLabel(selected.type)}`
       : '安装一个版本或导入整合包'
 
   const runningName = launch.instanceId
@@ -407,9 +407,8 @@ export function HomePage() {
             {account ? `，${account.name}` : '，旅人'}
           </h1>
           <p>
-            <span className="home-header-stats">
-              {instances.length} 实例 · {visibleInstalled.length} 版本
-            </span>
+            <span className="home-header-stats">{instances.length} 个实例</span>
+            <span className="home-header-stats">{visibleInstalled.length} 个版本</span>
             <PlaytimeBadge />
           </p>
         </div>
@@ -629,8 +628,10 @@ export function HomePage() {
                         <div className="home-instance-copy">
                           <strong>{instance.name}</strong>
                           <small>
-                            {instance.gameVersion} · {loaderLabel(instance.loader) ?? '原版'} ·{' '}
-                            {instance.modCount} 模组 · {relativeTime(instance.lastPlayed)}
+                            <span>{instance.gameVersion}</span>
+                            <span>{loaderLabel(instance.loader) ?? '原版'}</span>
+                            <span>{instance.modCount} 个模组</span>
+                            <span>{relativeTime(instance.lastPlayed)}</span>
                           </small>
                         </div>
                         <div className="home-instance-actions">

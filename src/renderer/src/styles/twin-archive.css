@@ -1,0 +1,509 @@
+/* Hallmark · redesign: 双生档案 (Twin Archive) · 2026-12-02
+ * scope: app · classic paper archive + lunar terminal
+ * one accent signal, opaque paper sheets, archive rows, no costume mono
+ * built: the project · depth: full (shell, home, instances) + shared system
+ */
+
+/* ---------- 1. Classic paper: opaque sheet over the wallpaper ---------- */
+
+.app-shell:not(.rhine-app) {
+  --ta-paper: #f7f2e6;
+  --ta-paper-2: #efe8d9;
+  --ta-paper-3: #e6ddcc;
+  --ta-ink: #1c1a15;
+  --ta-ink-2: #514c40;
+  --ta-ink-3: #6d6759;
+  --ta-line: rgba(28, 26, 21, 0.14);
+  --ta-line-strong: rgba(28, 26, 21, 0.28);
+  --surface: var(--ta-paper);
+  --surface-2: var(--ta-paper-2);
+  --surface-3: var(--ta-paper-3);
+  --surface-trans: var(--ta-paper);
+  --text: var(--ta-ink);
+  --text-2: var(--ta-ink-2);
+  --text-3: var(--ta-ink-3);
+  --border: var(--ta-line);
+  --border-strong: var(--ta-line-strong);
+  --radius-md: 6px;
+  --radius-lg: 10px;
+}
+
+html[data-theme='dark'] .app-shell:not(.rhine-app) {
+  --ta-paper: #17150f;
+  --ta-paper-2: #201d15;
+  --ta-paper-3: #2a261c;
+  --ta-ink: #f0eadb;
+  --ta-ink-2: #c3bba8;
+  --ta-ink-3: #948d7c;
+  --ta-line: rgba(240, 234, 219, 0.15);
+  --ta-line-strong: rgba(240, 234, 219, 0.3);
+}
+
+.app-shell:not(.rhine-app) .app-main {
+  padding: 0 22px 20px;
+}
+
+.app-shell:not(.rhine-app) .page:is(.page--home, .page--instances, .page--servers, .page--downloads-hub, .page--settings, .page--more) {
+  background: var(--ta-paper);
+  border: 1px solid var(--ta-line);
+  border-radius: 14px;
+  padding: 22px 26px 26px;
+  box-shadow: 0 34px 90px -78px rgba(28, 26, 21, 0.6);
+}
+
+.app-shell:not(.rhine-app) .titlebar {
+  background: color-mix(in srgb, var(--ta-paper) 94%, transparent);
+  border-bottom: 1px solid var(--ta-line);
+}
+
+.app-shell:not(.rhine-app) .titlebar-nav button {
+  color: var(--ta-ink-2);
+}
+
+.app-shell:not(.rhine-app) .titlebar-nav button.is-active {
+  color: var(--ta-ink);
+}
+
+.app-shell:not(.rhine-app) .titlebar-nav button.is-active::after {
+  background: var(--accent);
+  height: 2px;
+}
+
+.app-shell:not(.rhine-app) .card {
+  border-radius: 10px;
+  border: 1px solid var(--ta-line);
+  background: var(--ta-paper);
+  box-shadow: none;
+}
+
+/* ---------- 2. Type: storybook archive, not terminal costume ---------- */
+
+.app-shell:not(.rhine-app) .page-head h1,
+.app-shell:not(.rhine-app) .home-header h1 {
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 650;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--ta-ink);
+}
+
+.app-shell:not(.rhine-app) .page-head {
+  align-items: center;
+  padding: 2px 0 14px;
+  border-bottom: 1px solid var(--ta-line);
+  margin-bottom: 16px;
+}
+
+.app-shell:not(.rhine-app) .mono-label,
+.app-shell:not(.rhine-app) .dossier-file,
+.app-shell:not(.rhine-app) .dossier-file em,
+.app-shell:not(.rhine-app) .server-index-head,
+.app-shell:not(.rhine-app) .server-file-code,
+.app-shell:not(.rhine-app) .dossier-screen-kicker,
+.app-shell:not(.rhine-app) .dossier-screen-signal,
+.app-shell:not(.rhine-app) .dossier-screen-signal em,
+.app-shell:not(.rhine-app) .dossier-players em,
+.app-shell:not(.rhine-app) .dossier-note > span,
+.app-shell:not(.rhine-app) .dossier-roster-title,
+.app-shell:not(.rhine-app) .featured-eyebrow,
+.app-shell:not(.rhine-app) .version-list-head,
+.app-shell:not(.rhine-app) .settings-head-badge,
+.app-shell:not(.rhine-app) .accent-name em,
+.app-shell:not(.rhine-app) .task-dock-title,
+.app-shell:not(.rhine-app) .console-tab,
+.app-shell:not(.rhine-app) .splash-kicker,
+.app-shell:not(.rhine-app) .splash-sub,
+.app-shell:not(.rhine-app) .splash-status,
+.app-shell:not(.rhine-app) .splash-foot,
+.app-shell:not(.rhine-app) .discover-count,
+.app-shell:not(.rhine-app) .discover-footer {
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--ta-ink-3);
+}
+
+.app-shell:not(.rhine-app) .dossier-address-label {
+  display: none;
+}
+
+/* ---------- 3. Controls: flat, square-shouldered paper ---------- */
+
+.app-shell:not(.rhine-app) .button {
+  border-radius: 6px;
+  letter-spacing: 0;
+}
+
+.app-shell:not(.rhine-app) .button--primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.app-shell:not(.rhine-app) .button--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 88%, var(--ta-ink));
+  filter: none;
+  transform: none;
+  box-shadow: none;
+}
+
+.app-shell:not(.rhine-app) .button--soft,
+.app-shell:not(.rhine-app) .button--ghost {
+  border-color: var(--ta-line);
+}
+
+.app-shell:not(.rhine-app) .button--soft:hover:not(:disabled) {
+  background: var(--ta-paper-2);
+  color: var(--ta-ink);
+}
+
+.app-shell:not(.rhine-app) .text-input,
+.app-shell:not(.rhine-app) .text-area {
+  border-radius: 6px;
+}
+
+/* ---------- 4. Home: a dossier sheet ---------- */
+
+.app-shell:not(.rhine-app) .home-header {
+  margin-bottom: 18px;
+}
+
+.app-shell:not(.rhine-app) .home-header-stats {
+  color: var(--ta-ink-3);
+  font-size: 12px;
+}
+
+.app-shell:not(.rhine-app) .home-simple-body {
+  gap: 18px;
+}
+
+.app-shell:not(.rhine-app) .home-target-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr) 250px;
+  grid-template-areas: "head head head" "identity facts launch";
+  gap: 14px 30px;
+  padding: 22px 24px 20px;
+  overflow: visible;
+}
+
+.app-shell:not(.rhine-app) .home-target-head {
+  grid-area: head;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--ta-line);
+}
+
+.app-shell:not(.rhine-app) .home-target-identity {
+  grid-area: identity;
+  align-self: center;
+  padding: 4px 0;
+}
+
+.app-shell:not(.rhine-app) .home-target-copy h2 {
+  font-family: var(--font-display);
+  font-size: 36px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1.02;
+}
+
+.app-shell:not(.rhine-app) .home-target-copy p {
+  font-size: 12.5px;
+  color: var(--ta-ink-3);
+  margin-top: 6px;
+}
+
+.app-shell:not(.rhine-app) .home-target-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  background: var(--ta-paper-2);
+  border: 1px solid var(--ta-line);
+}
+
+.app-shell:not(.rhine-app) .home-target-facts {
+  grid-area: facts;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  align-self: stretch;
+  justify-content: center;
+  padding-left: 26px;
+  border-left: 1px solid var(--ta-line);
+}
+
+.app-shell:not(.rhine-app) .home-target-fact {
+  padding: 9px 0;
+  border: 0;
+  border-bottom: 1px solid var(--ta-line);
+  border-radius: 0;
+  background: transparent;
+}
+
+.app-shell:not(.rhine-app) .home-target-fact:last-child {
+  border-bottom: 0;
+}
+
+.app-shell:not(.rhine-app) .home-target-fact-copy span {
+  font-size: 11px;
+  color: var(--ta-ink-3);
+}
+
+.app-shell:not(.rhine-app) .home-target-fact-copy strong {
+  font-size: 13px;
+  color: var(--ta-ink);
+}
+
+.app-shell:not(.rhine-app) .home-launch {
+  grid-area: launch;
+  width: 100%;
+  max-width: none;
+  min-height: 58px;
+  height: 58px;
+  margin: 0;
+  padding: 0 18px;
+  border-radius: 8px;
+  align-self: end;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.app-shell:not(.rhine-app) .home-launch .launch-cta-copy strong {
+  font-size: 16px;
+}
+
+.app-shell:not(.rhine-app) .home-library-card {
+  padding: 18px 20px 12px;
+}
+
+.app-shell:not(.rhine-app) .home-instance-row {
+  min-height: 54px;
+  border-radius: 6px;
+}
+
+/* ---------- 5. Instances: one archive list, not three equal cards ---------- */
+
+.app-shell:not(.rhine-app) .instance-grid,
+.rhine-app .instance-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  border-top: 1px solid var(--border);
+}
+
+.app-shell:not(.rhine-app) .instance-card.card,
+.rhine-app .instance-card.card {
+  display: grid;
+  grid-template-columns: minmax(260px, 1.4fr) minmax(220px, 1fr) 120px auto;
+  grid-template-areas: "head tags meta actions";
+  align-items: center;
+  gap: 18px;
+  padding: 15px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.app-shell:not(.rhine-app) .instance-card.card:hover,
+.rhine-app .instance-card.card:hover {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+
+.app-shell:not(.rhine-app) .instance-card.is-selected,
+.rhine-app .instance-card.is-selected {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.app-shell:not(.rhine-app) .instance-card-head,
+.rhine-app .instance-card-head {
+  grid-area: head;
+  min-width: 0;
+}
+
+.app-shell:not(.rhine-app) .instance-card-title strong,
+.rhine-app .instance-card-title strong {
+  font-size: 16px;
+  letter-spacing: -0.015em;
+}
+
+.app-shell:not(.rhine-app) .instance-card-icon,
+.rhine-app .instance-card-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 8px;
+}
+
+.app-shell:not(.rhine-app) .instance-tags,
+.rhine-app .instance-tags {
+  grid-area: tags;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.app-shell:not(.rhine-app) .instance-tags .type-tag,
+.app-shell:not(.rhine-app) .instance-tags .loader-tag,
+.app-shell:not(.rhine-app) .instance-tags .instance-tag-muted,
+.rhine-app .instance-tags .type-tag,
+.rhine-app .instance-tags .loader-tag,
+.rhine-app .instance-tags .instance-tag-muted {
+  font-size: 11px;
+}
+
+.app-shell:not(.rhine-app) .instance-meta,
+.rhine-app .instance-meta {
+  grid-area: meta;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.app-shell:not(.rhine-app) .instance-actions,
+.rhine-app .instance-actions {
+  grid-area: actions;
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+@media (max-width: 1050px) {
+  .app-shell:not(.rhine-app) .instance-card.card,
+  .rhine-app .instance-card.card {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "head actions" "tags tags" "meta meta";
+    gap: 8px 12px;
+  }
+}
+
+/* ---------- 6. Lunar: widen the archive, lift the micro type ---------- */
+
+.rhine-app .page--instances {
+  display: block;
+}
+
+.rhine-app .instances-body {
+  width: 100%;
+}
+
+.rhine-app .page-head-copy::before {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+}
+
+.rhine-app .dossier-screen-kicker,
+.rhine-app .dossier-screen-signal,
+.rhine-app .dossier-screen-signal em,
+.rhine-app .dossier-note > span,
+.rhine-app .dossier-players em,
+.rhine-app .dossier-roster-title,
+.rhine-app .dossier-address-label {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+.rhine-app .dossier-address-label {
+  writing-mode: horizontal-tb;
+  transform: none;
+}
+/* Lunar keeps its own card grid: the archive row is a classic-paper device. */
+.rhine-app .instance-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  border-top: 0;
+}
+
+.rhine-app .instance-card.card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--rhine-line);
+  border-radius: 0;
+  background: var(--rhine-paper);
+  box-shadow: none;
+}
+
+.rhine-app .instance-card.is-selected {
+  background: var(--rhine-ink);
+  color: var(--rhine-paper);
+  box-shadow: none;
+  border-color: var(--rhine-ink);
+}
+
+.rhine-app .instance-card.is-selected .instance-card-title strong,
+.rhine-app .instance-card.is-selected .instance-meta {
+  color: var(--rhine-paper);
+}
+
+.rhine-app .instance-card-title strong {
+  white-space: normal;
+  overflow-wrap: break-word;
+  min-width: 0;
+}
+
+.rhine-app .instance-actions {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+
+.home-instance-copy small {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+
+.home-instance-copy small span + span {
+  padding-left: 12px;
+  border-left: 1px solid var(--border);
+}
+
+.app-shell:not(.rhine-app) .home-target-identity {
+  justify-content: flex-start;
+  gap: 16px;
+}
+
+.app-shell:not(.rhine-app) .home-target-copy {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.app-shell:not(.rhine-app) .home-target-identity .focus-switch {
+  flex: none;
+}
+
+.app-shell:not(.rhine-app) .instance-card-head,
+.rhine-app .instance-card-head {
+  justify-content: flex-start;
+  gap: 10px;
+}
+
+.app-shell:not(.rhine-app) .instance-card-title,
+.rhine-app .instance-card-title {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.app-shell:not(.rhine-app) .app-main {
+  padding: 8px 24px 22px;
+}
+
+.app-shell:not(.rhine-app) .page:is(.page--home, .page--instances, .page--servers, .page--downloads-hub, .page--settings, .page--more) {
+  width: 100%;
+  max-width: 1520px;
+  margin: 0 auto;
+}
+
+.app-shell:not(.rhine-app) .dossier-cell {
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+
+.app-shell:not(.rhine-app) .dossier-screen .server-motd {
+  font-size: 12.5px;
+}

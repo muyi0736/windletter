@@ -923,7 +923,7 @@ export function DownloadsPage() {
                           <span>
                             <strong>{version.id}</strong>
                             <small>
-                              {versionTypeLabel(version.type)} · {formatDate(version.releaseTime)}
+                              {versionTypeLabel(version.type)}，{formatDate(version.releaseTime)}
                             </small>
                           </span>
                           {installedIds.has(version.id) && <Badge tone="success">已装</Badge>}
@@ -949,7 +949,7 @@ export function DownloadsPage() {
                           <div>
                             <h2>{selectedEntry.id}</h2>
                             <p>
-                              {versionTypeLabel(selectedEntry.type)} · {formatDate(selectedEntry.releaseTime)}
+                              {versionTypeLabel(selectedEntry.type)}，{formatDate(selectedEntry.releaseTime)}
                             </p>
                           </div>
                         </div>
