@@ -507,3 +507,19 @@ html[data-theme='dark'] .app-shell:not(.rhine-app) {
 .app-shell:not(.rhine-app) .dossier-screen .server-motd {
   font-size: 12.5px;
 }
+
+.rhine-app .instance-card.card {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.rhine-app .instance-card-head,
+.rhine-app .instance-tags {
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1240px) {
+  .rhine-app .instance-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
