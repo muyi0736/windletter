@@ -494,9 +494,15 @@ html[data-theme='dark'] .app-shell:not(.rhine-app) {
 }
 
 .app-shell:not(.rhine-app) .page:is(.page--home, .page--instances, .page--servers, .page--downloads-hub, .page--settings, .page--more) {
-  width: 100%;
-  max-width: 1520px;
+  width: min(1320px, calc(100% - 300px));
+  max-width: none;
   margin: 0 auto;
+}
+
+@media (max-width: 1280px) {
+  .app-shell:not(.rhine-app) .page:is(.page--home, .page--instances, .page--servers, .page--downloads-hub, .page--settings, .page--more) {
+    width: calc(100% - 120px);
+  }
 }
 
 .app-shell:not(.rhine-app) .dossier-cell {
