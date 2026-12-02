@@ -529,3 +529,37 @@ html[data-theme='dark'] .app-shell:not(.rhine-app) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+@media (max-width: 1400px) {
+  .app-shell:not(.rhine-app) .home-target-card {
+    grid-template-columns: minmax(0, 1fr) 240px;
+    grid-template-areas: "head head" "identity launch" "facts facts";
+  }
+
+  .app-shell:not(.rhine-app) .home-target-facts {
+    flex-direction: row;
+    padding: 14px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--ta-line);
+  }
+
+  .app-shell:not(.rhine-app) .home-target-fact {
+    flex: 1;
+    border-bottom: 0;
+    border-right: 1px solid var(--ta-line);
+    padding: 0 14px;
+  }
+
+  .app-shell:not(.rhine-app) .home-target-fact:first-child {
+    padding-left: 0;
+  }
+
+  .app-shell:not(.rhine-app) .home-target-fact:last-child {
+    border-right: 0;
+  }
+
+  .app-shell:not(.rhine-app) .home-launch {
+    min-width: 0;
+    align-self: center;
+  }
+}
