@@ -70,7 +70,7 @@ export function defaultSettings(): LauncherSettings {
     source: 'mirror',
     modrinthMirror: true,
     localPackFolders: [],
-    cacheLimitMb: 4096,
+    cacheLimitMb: 2048,
     gameDir: getDefaultGameDir(),
     versionFolders: [],
     javaPath: null,
