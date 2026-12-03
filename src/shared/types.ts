@@ -2557,8 +2557,9 @@ export interface LauncherApi {
     stopInstance: (id: string) => Promise<void>
     getState: () => Promise<LaunchState>
     getLogs: () => Promise<LaunchLogLine[]>
+    setConsole: (open: boolean) => Promise<LaunchLogLine[]>
     onState: (cb: (state: LaunchState) => void) => () => void
-    onLog: (cb: (line: LaunchLogLine) => void) => () => void
+    onLogs: (cb: (lines: LaunchLogLine[]) => void) => () => void
     onCrashAssist: (cb: (view: CrashAssistView) => void) => () => void
   }
   power: {

@@ -350,8 +350,9 @@ const api: LauncherApi = {
     stopInstance: (id) => ipcRenderer.invoke('launch:stop-instance', id),
     getState: () => ipcRenderer.invoke('launch:get-state'),
     getLogs: () => ipcRenderer.invoke('launch:get-logs'),
+    setConsole: (open) => ipcRenderer.invoke('launch:console', open === true),
     onState: (cb) => subscribe<LaunchState>('launch:state', cb),
-    onLog: (cb) => subscribe<LaunchLogLine>('launch:log', cb),
+    onLogs: (cb) => subscribe<LaunchLogLine[]>('launch:logs-batch', cb),
     onCrashAssist: (cb) => subscribe<CrashAssistView>('crash-assist', cb)
   },
   power: {

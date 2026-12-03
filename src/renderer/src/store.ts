@@ -1360,11 +1360,14 @@ export const useLauncher = create<LauncherStore>()((set, get) => ({
   openConsole: (tab = 'launch') => {
     set({ consoleOpen: true, consoleTab: tab })
     void window.ccl.launch
-      .getLogs()
+      .setConsole(true)
       .then((logs) => set({ logs }))
       .catch(() => undefined)
   },
-  closeConsole: () => set({ consoleOpen: false }),
+  closeConsole: () => {
+    set({ consoleOpen: false })
+    void window.ccl.launch.setConsole(false).catch(() => undefined)
+  },
   setConsoleTab: (tab) => set({ consoleTab: tab }),
 
   activeAccount: () => activeAccountOf(get().accounts),
@@ -1700,8 +1703,9 @@ function wireEvents(set: SetState, get: () => LauncherStore): void {
     set({ powerCountdown: state })
   })
 
-  window.ccl.launch.onLog((line) => {
-    const logs = [...get().logs, line]
+  window.ccl.launch.onLogs((lines) => {
+    if (lines.length === 0) return
+    const logs = [...get().logs, ...lines]
     set({ logs: logs.length > 2400 ? logs.slice(logs.length - 2400) : logs })
   })
 

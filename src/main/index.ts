@@ -19,6 +19,7 @@ import type {
   InstanceSettingsPatch,
   InstanceTransferRequest,
   LauncherSettings,
+  LaunchLogLine,
   LoaderInstanceRequest,
   ModInstallRequest,
   ModpackExportOptions,
@@ -897,6 +898,37 @@ async function cleanupVersionsAfterInstanceDelete(instance: InstanceSummary): Pr
 
 let serverPackVerifier: AbortController | null = null
 let kubeJsRuntimeController: AbortController | null = null
+
+// 日志只在控制台打开时推给渲染进程；游戏全屏、启动器被遮挡时渲染进程会被
+// Chromium 节流，逐行 IPC 会在队列里堆到几个 GB。关闭时主进程只保留环形缓冲。
+let launchLogsEnabled = false
+let launchLogBatch: LaunchLogLine[] = []
+let launchLogTimer: NodeJS.Timeout | null = null
+
+function queueLaunchLog(line: LaunchLogLine): void {
+  if (!launchLogsEnabled) return
+  launchLogBatch.push(line)
+  if (launchLogBatch.length > 600) {
+    launchLogBatch.splice(0, launchLogBatch.length - 600)
+  }
+  if (launchLogTimer) return
+  launchLogTimer = setTimeout(() => {
+    launchLogTimer = null
+    const batch = launchLogBatch
+    launchLogBatch = []
+    if (batch.length > 0) send('launch:logs-batch', batch)
+  }, 300)
+}
+
+function setLaunchConsole(open: boolean): LaunchLogLine[] {
+  launchLogsEnabled = open
+  if (launchLogTimer) {
+    clearTimeout(launchLogTimer)
+    launchLogTimer = null
+  }
+  launchLogBatch = []
+  return open ? getLaunchLogs() : []
+}
 
 function registerIpc(): void {
   app.on('before-quit', () => {
@@ -3693,6 +3725,7 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
   )
   ipcMain.handle('launch:get-state', () => getLaunchState())
   ipcMain.handle('launch:get-logs', () => getLaunchLogs())
+  ipcMain.handle('launch:console', (_event, open: unknown) => setLaunchConsole(open === true))
   ipcMain.handle('running-game:inspect', () => inspectRunningGame())
   ipcMain.handle('running-game:stop', () => stopRunningGame())
 
@@ -3914,7 +3947,7 @@ app.whenReady().then(async () => {
   setAccountNotifier((payload) => send('auth:changed', payload))
   setLauncherEvents({
     onState: (state) => send('launch:state', state),
-    onLog: (line) => send('launch:log', line),
+    onLog: (line) => queueLaunchLog(line),
     onGameStarted: () => {
       if (getSettings().hideAfterLaunch) mainWindow?.minimize()
     },
