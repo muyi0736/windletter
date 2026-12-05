@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, screen, shell, Tray } from 'electron'
 import { existsSync, promises as fs } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
@@ -3809,11 +3809,14 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
 
 function createWindow(): void {
   const platformBackground = nativeTheme.shouldUseDarkColors ? '#181d23' : '#edf1f5'
+  const work = screen.getPrimaryDisplay().workAreaSize
+  const initialWidth = Math.max(980, Math.min(1180, work.width - 40))
+  const initialHeight = Math.max(560, Math.min(760, work.height - 60))
   const win = new BrowserWindow({
-    width: 1180,
-    height: 760,
+    width: initialWidth,
+    height: initialHeight,
     minWidth: 980,
-    minHeight: 660,
+    minHeight: 560,
     show: false,
     frame: false,
     backgroundColor: platformBackground,

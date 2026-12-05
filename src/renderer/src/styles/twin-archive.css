@@ -181,7 +181,7 @@ html[data-theme='dark'] .app-shell:not(.rhine-app) {
 
 .app-shell:not(.rhine-app) .home-target-card {
   display: grid;
-  grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr) 250px;
+  grid-template-columns: minmax(0, 1fr) 260px 220px;
   grid-template-areas: "head head head" "identity facts launch";
   gap: 14px 30px;
   padding: 22px 24px 20px;
@@ -205,7 +205,11 @@ html[data-theme='dark'] .app-shell:not(.rhine-app) {
   font-size: 36px;
   font-weight: 650;
   letter-spacing: -0.045em;
-  line-height: 1.02;
+  line-height: 1.04;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
 }
 
 .app-shell:not(.rhine-app) .home-target-copy p {
@@ -561,5 +565,124 @@ html[data-theme='dark'] .app-shell:not(.rhine-app) {
   .app-shell:not(.rhine-app) .home-launch {
     min-width: 0;
     align-self: center;
+  }
+}
+
+@media (max-width: 1200px) {
+  .app-shell:not(.rhine-app) .home-target-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "head" "identity" "facts" "launch";
+  }
+
+  .app-shell:not(.rhine-app) .home-launch {
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+
+/* One dossier composition at every width: identity + launch, facts as a row. */
+.app-shell:not(.rhine-app) .home-target-card {
+  grid-template-columns: minmax(0, 1fr) 240px;
+  grid-template-areas: "head head" "identity launch" "facts facts";
+}
+
+.app-shell:not(.rhine-app) .home-target-facts {
+  flex-direction: row;
+  padding: 14px 0 0;
+  border-left: 0;
+  border-top: 1px solid var(--ta-line);
+}
+
+.app-shell:not(.rhine-app) .home-target-fact {
+  flex: 1;
+  border-bottom: 0;
+  border-right: 1px solid var(--ta-line);
+  padding: 0 14px;
+}
+
+.app-shell:not(.rhine-app) .home-target-fact:first-child {
+  padding-left: 0;
+}
+
+.app-shell:not(.rhine-app) .home-target-fact:last-child {
+  border-right: 0;
+}
+
+.app-shell:not(.rhine-app) .home-launch {
+  align-self: center;
+}
+
+@media (max-width: 1200px) {
+  .app-shell:not(.rhine-app) .home-target-card {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "head" "identity" "facts" "launch";
+  }
+
+  .app-shell:not(.rhine-app) .home-launch {
+    width: 100%;
+    justify-self: stretch;
+  }
+}
+
+@media (max-width: 1400px) {
+  .page--more .more-logs,
+  .page--more .more-files {
+    grid-column: span 6;
+  }
+
+  .page--more .more-runtime {
+    grid-column: 1 / -1;
+  }
+
+  .page--more .more-credit .credit-list {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Lunar home between 900 and 1120: hero and task feed sit side by side instead
+   of leaving a 292px card alone on a wide empty canvas. */
+@media (min-width: 901px) and (max-width: 1120px) {
+  .rhine-home .rhine-hero {
+    left: 24px;
+    top: 18%;
+    width: calc(50% - 36px);
+    max-width: 420px;
+  }
+
+  .rhine-home .rhine-feed {
+    left: auto;
+    right: 24px;
+    top: 18%;
+    width: calc(50% - 36px);
+    max-width: 420px;
+  }
+
+  .rhine-home .rhine-rig {
+    left: 52%;
+    opacity: 0.6;
+  }
+}
+
+@media (max-width: 1120px) {
+  .rhine-nav-item {
+    height: 48px;
+    grid-template-rows: auto auto;
+    align-content: center;
+    gap: 3px;
+  }
+
+  .rhine-nav-num {
+    font-size: 8px;
+  }
+
+  .rhine-nav-cn {
+    display: block;
+    font-size: 8px;
+    line-height: 1;
+    letter-spacing: 0.06em;
+  }
+
+  .rhine-nav-en {
+    display: none;
   }
 }
