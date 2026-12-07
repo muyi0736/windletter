@@ -140,6 +140,10 @@ function hasProtected(value: string): boolean {
   return /[\d%{}§\r\n]|https?:\/\//i.test(value)
 }
 
+function isFatalTranslationError(message: string): boolean {
+  return /401|403|404|未授权|API\s*key|没有启用|请先填写|无效的翻译请求/i.test(message)
+}
+
 let lastRunOptions: {
   instanceId: string
   scan: TranslationScanResult
@@ -350,6 +354,7 @@ async function run(
     }
     let cursor = 0
     let fatal = ''
+    let consecutiveErrors = 0
     let lastEmit = 0
     const worker = async (): Promise<void> => {
       for (;;) {
@@ -413,14 +418,20 @@ async function run(
           warnings.push(...result.warnings)
           bytes += result.sentBytes
           if (result.model) model = result.model
+          consecutiveErrors = 0
         } catch (cause) {
           for (const rep of batch) {
             for (const segment of groups.get(rep.source) ?? [rep]) failed.add(segment.id)
           }
           if (generation !== currentGeneration) return
-          fatal = cause instanceof Error ? cause.message : '翻译请求失败'
-          emit(true)
-          return
+          const message = cause instanceof Error ? cause.message : '翻译请求失败'
+          consecutiveErrors += 1
+          warnings.push(`批次失败：${message}`)
+          if (isFatalTranslationError(message) || consecutiveErrors >= 3) {
+            fatal = message
+            emit(true)
+            return
+          }
         } finally {
           activeBatchMap.delete(index)
           batchDone += 1

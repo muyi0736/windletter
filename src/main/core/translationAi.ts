@@ -21,18 +21,39 @@ function stripCodeFence(value: string): string {
   return fenced ? fenced[1].trim() : text
 }
 
+class RetryableBatchError extends Error {}
+
 function parseItems(raw: string): { items: { id: string; text: string }[]; model: string | null } {
   const parsed = JSON.parse(raw) as {
-    choices?: { message?: { content?: string } }[]
+    choices?: { message?: { content?: string }; finish_reason?: string }[]
     model?: string
   }
-  const content = parsed.choices?.[0]?.message?.content ?? ''
+  const choice = parsed.choices?.[0]
+  const content = choice?.message?.content ?? ''
+  const finish = choice?.finish_reason ?? ''
+  if (!content.trim()) {
+    throw new RetryableBatchError(
+      `模型没有返回正文${finish ? `（finish_reason=${finish}）` : ''}，可能是推理过程占满了输出；请换非推理模型或缩小批次`
+    )
+  }
+  if (finish === 'length') {
+    throw new RetryableBatchError('模型输出被截断（finish_reason=length），需要缩小批次重试')
+  }
   const cleaned = stripCodeFence(content)
   const start = cleaned.indexOf('{')
   const end = cleaned.lastIndexOf('}')
-  if (start < 0 || end <= start) throw new Error('AI 没有返回 JSON 翻译结果')
-  const data = JSON.parse(cleaned.slice(start, end + 1)) as { items?: unknown }
-  if (!Array.isArray(data.items)) throw new Error('AI 返回的翻译结果缺少 items')
+  if (start < 0 || end <= start) {
+    throw new RetryableBatchError(
+      `AI 没有返回 JSON 翻译结果（输出 ${content.length} 字符${finish ? `，finish_reason=${finish}` : ''}）`
+    )
+  }
+  let data: { items?: unknown }
+  try {
+    data = JSON.parse(cleaned.slice(start, end + 1)) as { items?: unknown }
+  } catch {
+    throw new RetryableBatchError('AI 返回的 JSON 不完整或格式错误，需要缩小批次重试')
+  }
+  if (!Array.isArray(data.items)) throw new RetryableBatchError('AI 返回的翻译结果缺少 items')
   const items: { id: string; text: string }[] = []
   for (const item of data.items) {
     if (!item || typeof item !== 'object') continue
@@ -207,7 +228,18 @@ export async function translateBatch(
         kind: item.kind ?? null
       }))
     })
-    const result = await requestTranslations(endpoint, config.key, config.model, system, payload)
+    let result
+    try {
+      result = await requestTranslations(endpoint, config.key, config.model, system, payload)
+    } catch (error) {
+      if (batch.length > 1 && error instanceof RetryableBatchError) {
+        const mid = Math.ceil(batch.length / 2)
+        await run(batch.slice(0, mid), false)
+        await run(batch.slice(mid), false)
+        return
+      }
+      throw error
+    }
     sentBytes += result.sentBytes
     model = result.model ?? model
     const byId = new Map(result.items.map((item) => [item.id, item.text]))
