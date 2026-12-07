@@ -65,6 +65,7 @@ const ACTION_LABEL: Record<TranslationFileView['action'], string> = {
 
 const SCOPE_LABEL: Record<TranslationScanScope, string> = {
   all: '全部内容',
+  ftb: 'FTB 任务',
   text: '任务书 + lang',
   config: '仅配置注释',
   mods: '模组 + 手册',
@@ -100,7 +101,7 @@ export function TranslationModal({
   const sessionError = session.error
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [activeId, setActiveId] = useState<string | null>(null)
-  const [scope, setScope] = useState<TranslationScanScope>('all')
+  const [scope, setScope] = useState<TranslationScanScope>('ftb')
   const [preview, setPreview] = useState<TranslationPreview | null>(null)
   const [previewBusy, setPreviewBusy] = useState(false)
   const [viewMode, setViewMode] = useState<ViewMode>('diff')
@@ -193,7 +194,7 @@ export function TranslationModal({
       setError('另一个实例的汉化正在后台进行，请等它完成或回到该实例查看。')
       return
     }
-    void load('all', true)
+    void load('ftb', true)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [instanceId])
 

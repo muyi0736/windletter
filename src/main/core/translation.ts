@@ -1805,7 +1805,7 @@ async function hasChineseFtbLang(gameDir: string): Promise<boolean> {
 }
 
 function normalizeScope(raw: unknown): TranslationScanScope {
-  return raw === 'text' || raw === 'config' || raw === 'mods' || raw === 'shader'
+  return raw === 'ftb' || raw === 'text' || raw === 'config' || raw === 'mods' || raw === 'shader'
     ? raw
     : 'all'
 }
@@ -1834,15 +1834,17 @@ async function collectFiles(
   )) {
     ftbQueue.push(`${FTB_LANG_ROOT}/${rel}`)
   }
-  for (const root of ['kubejs/assets', 'resourcepacks', 'config']) {
-    const abs = safeJoin(gameDir, root)
-    if (!(await pathExists(abs))) continue
-    for (const rel of await walkFiles(
-      abs,
-      (item) => isGenericLangSource(`${root}/${item}`),
-      1600
-    )) {
-      langQueue.push(`${root}/${rel}`)
+  if (scope !== 'ftb') {
+    for (const root of ['kubejs/assets', 'resourcepacks', 'config']) {
+      const abs = safeJoin(gameDir, root)
+      if (!(await pathExists(abs))) continue
+      for (const rel of await walkFiles(
+        abs,
+        (item) => isGenericLangSource(`${root}/${item}`),
+        1600
+      )) {
+        langQueue.push(`${root}/${rel}`)
+      }
     }
   }
   const hasZhCn = await hasChineseFtbLang(gameDir)
@@ -1855,23 +1857,27 @@ async function collectFiles(
       chapterQueue.push(`${FTB_CHAPTER_ROOT}/${rel}`)
     }
   }
-  const configRoot = safeJoin(gameDir, 'config')
-  if (await pathExists(configRoot)) {
-    for (const rel of await walkFiles(
-      configRoot,
-      (item) => isConfigSource(`config/${item}`),
-      4000
-    )) {
-      configQueue.push(`config/${rel}`)
+  if (scope !== 'ftb') {
+    const configRoot = safeJoin(gameDir, 'config')
+    if (await pathExists(configRoot)) {
+      for (const rel of await walkFiles(
+        configRoot,
+        (item) => isConfigSource(`config/${item}`),
+        4000
+      )) {
+        configQueue.push(`config/${rel}`)
+      }
     }
   }
 
   const textQueue =
-    scope === 'config' || scope === 'mods' || scope === 'shader'
-      ? []
-      : [...ftbQueue, ...langQueue, ...chapterQueue]
+    scope === 'ftb'
+      ? [...ftbQueue, ...chapterQueue]
+      : scope === 'config' || scope === 'mods' || scope === 'shader'
+        ? []
+        : [...ftbQueue, ...langQueue, ...chapterQueue]
   const configScopeQueue =
-    scope === 'text' || scope === 'mods' || scope === 'shader' ? [] : configQueue
+    scope === 'ftb' || scope === 'text' || scope === 'mods' || scope === 'shader' ? [] : configQueue
   let modFiles: ScannedFile[] = []
   if (scope === 'all' || scope === 'mods') {
     const modScan = await scanJarMods(instance, gameDir)

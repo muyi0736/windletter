@@ -484,7 +484,7 @@ export type TranslationFileKind =
   | 'patchouli'
   | 'shader-lang'
 export type TranslationFileAction = 'create' | 'merge' | 'in-place'
-export type TranslationScanScope = 'all' | 'text' | 'config' | 'mods' | 'shader'
+export type TranslationScanScope = 'all' | 'ftb' | 'text' | 'config' | 'mods' | 'shader'
 export type TranslationSegmentKind = 'json' | 'json5' | 'snbt' | 'lang' | 'comment'
 
 export interface TranslationGlossaryEntry {
