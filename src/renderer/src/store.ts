@@ -135,6 +135,7 @@ interface LauncherStore {
   logs: LaunchLogLine[]
   consoleOpen: boolean
   consoleTab: ConsoleTab
+  translationModalOpen: boolean
   accountModalOpen: boolean
   versionPickerOpen: boolean
   presetManagerOpen: boolean
@@ -243,6 +244,7 @@ interface LauncherStore {
   openConsole: (tab?: ConsoleTab) => void
   closeConsole: () => void
   setConsoleTab: (tab: ConsoleTab) => void
+  setTranslationModalOpen: (open: boolean) => void
 
   activeAccount: () => AccountView | null
   selectedVersion: () => InstalledVersion | null
@@ -275,6 +277,7 @@ export const useLauncher = create<LauncherStore>()((set, get) => ({
   logs: [],
   consoleOpen: false,
   consoleTab: 'launch',
+  translationModalOpen: false,
   accountModalOpen: false,
   versionPickerOpen: false,
   presetManagerOpen: false,
@@ -1369,6 +1372,7 @@ export const useLauncher = create<LauncherStore>()((set, get) => ({
     void window.ccl.launch.setConsole(false).catch(() => undefined)
   },
   setConsoleTab: (tab) => set({ consoleTab: tab }),
+  setTranslationModalOpen: (open) => set({ translationModalOpen: open }),
 
   activeAccount: () => activeAccountOf(get().accounts),
   selectedVersion: () => {

@@ -23,6 +23,7 @@ import type {
   TranslationScanScope
 } from '@shared/types'
 import { cleanError } from '../lib/format'
+import { TranslationLivePanel } from './TranslationLivePanel'
 import {
   cancelTranslationSession,
   clearTranslationSessionError,
@@ -87,6 +88,7 @@ export function TranslationModal({
   const [scan, setScan] = useState<TranslationScanResult | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const setTranslationModalOpen = useLauncher((state) => state.setTranslationModalOpen)
   const session = useTranslationSession()
   const translations = session.translations
   const failed = useMemo(() => new Set(session.failed), [session.failed])
@@ -171,6 +173,11 @@ export function TranslationModal({
     },
     [instanceId, scope, adoptSession]
   )
+
+  useEffect(() => {
+    setTranslationModalOpen(instance !== null)
+    return () => setTranslationModalOpen(false)
+  }, [instance, setTranslationModalOpen])
 
   useEffect(() => {
     if (!instanceId) return
@@ -751,6 +758,10 @@ export function TranslationModal({
               </span>
             </div>
           )}
+          {session.progress.total > 0 && phase !== 'applied' && (
+            <TranslationLivePanel session={session} />
+          )}
+
           {applyResult && (
             <div className="translation-result">
               <Check size={14} />

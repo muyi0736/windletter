@@ -142,6 +142,17 @@ export function InstancesPage() {
     )
 
   useEffect(() => {
+    const handler = (event: Event): void => {
+      const id = (event as CustomEvent<{ instanceId?: string }>).detail?.instanceId
+      if (!id) return
+      const target = instances.find((item) => item.id === id)
+      if (target) setTranslationInstance(target)
+    }
+    window.addEventListener('ccl:translation-open', handler)
+    return () => window.removeEventListener('ccl:translation-open', handler)
+  }, [instances])
+
+  useEffect(() => {
     void refreshInstances()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

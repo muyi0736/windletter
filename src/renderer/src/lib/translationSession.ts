@@ -8,6 +8,14 @@ import type {
 import { useLauncher } from '../store'
 import { buildGlossaryIndex, selectRelevantGlossary } from './glossary'
 
+export interface TranslationActiveBatch {
+  id: number
+  files: string[]
+  items: number
+  chars: number
+  startedAt: number
+}
+
 export interface TranslationSessionState {
   instanceId: string | null
   scan: TranslationScanResult | null
@@ -23,6 +31,13 @@ export interface TranslationSessionState {
   cached: number
   etaMs: number
   error: string
+  totalChars: number
+  doneChars: number
+  startedAt: number
+  activeBatches: TranslationActiveBatch[]
+  batchTotal: number
+  batchDone: number
+  concurrency: number
 }
 
 const initial: TranslationSessionState = {
@@ -39,7 +54,14 @@ const initial: TranslationSessionState = {
   sentBytes: 0,
   cached: 0,
   etaMs: 0,
-  error: ''
+  error: '',
+  totalChars: 0,
+  doneChars: 0,
+  startedAt: 0,
+  activeBatches: [],
+  batchTotal: 0,
+  batchDone: 0,
+  concurrency: 4
 }
 
 let snapshot: TranslationSessionState = initial
@@ -118,6 +140,13 @@ function hasProtected(value: string): boolean {
   return /[\d%{}§\r\n]|https?:\/\//i.test(value)
 }
 
+let lastRunOptions: {
+  instanceId: string
+  scan: TranslationScanResult
+  fileIds: string[]
+  glossary: TranslationGlossaryEntry[]
+} | null = null
+
 async function run(
   instanceId: string,
   scan: TranslationScanResult,
@@ -126,6 +155,7 @@ async function run(
   retryOnly: boolean
 ): Promise<void> {
   if (snapshot.busy) return
+  lastRunOptions = { instanceId, scan, fileIds, glossary }
   const currentGeneration = ++generation
   cancelRequested = false
   const existingTranslations =
@@ -183,7 +213,14 @@ async function run(
     sentBytes: 0,
     cached: 0,
     etaMs: 0,
-    error: ''
+    error: '',
+    totalChars: pending.reduce((sum, segment) => sum + segment.source.length, 0),
+    doneChars: 0,
+    startedAt: Date.now(),
+    activeBatches: [],
+    batchTotal: 0,
+    batchDone: 0,
+    concurrency: 4
   })
 
   const translations = existingTranslations
@@ -199,6 +236,18 @@ async function run(
   let model = ''
   let stopped = false
   const startedAt = Date.now()
+  const activeBatchMap = new Map<number, TranslationActiveBatch>()
+  let batchDone = 0
+  let batchTotal = 0
+  const live = (): Partial<TranslationSessionState> => ({
+    totalChars,
+    doneChars,
+    startedAt,
+    activeBatches: [...activeBatchMap.values()],
+    batchTotal,
+    batchDone,
+    concurrency: 4
+  })
   const cacheModel = scan.aiModel || 'default'
   const refreshEta = (): void => {
     const elapsed = Date.now() - startedAt
@@ -271,7 +320,8 @@ async function run(
       failed: [...failed],
       progress: { done, total },
       cached,
-      etaMs
+      etaMs,
+      ...live()
     })
   }
 
@@ -280,6 +330,8 @@ async function run(
     const batches = chunkItems(reps)
     // 4 路并发：每个批次自身已经去重，互不重叠；上游限流时首个错误会让队列停下。
     const concurrency = Math.min(4, batches.length)
+    batchTotal = batches.length
+    set({ batchTotal, concurrency: 4 })
     const emit = (force = false): void => {
       if (!force && Date.now() - lastEmit < 160) return
       lastEmit = Date.now()
@@ -292,7 +344,8 @@ async function run(
         model,
         sentBytes: bytes,
         cached,
-        etaMs
+        etaMs,
+        ...live()
       })
     }
     let cursor = 0
@@ -309,6 +362,15 @@ async function run(
         cursor += 1
         if (index >= batches.length) return
         const batch = batches[index]
+        const active: TranslationActiveBatch = {
+          id: index,
+          files: [...new Set(batch.map((segment) => segment.fileId))],
+          items: batch.length,
+          chars: batch.reduce((sum, segment) => sum + segment.source.length, 0),
+          startedAt: Date.now()
+        }
+        activeBatchMap.set(index, active)
+        emit(true)
         try {
           const result = await window.ccl.translation.translate({
             instanceId,
@@ -359,9 +421,12 @@ async function run(
           fatal = cause instanceof Error ? cause.message : '翻译请求失败'
           emit(true)
           return
+        } finally {
+          activeBatchMap.delete(index)
+          batchDone += 1
+          refreshEta()
+          emit()
         }
-        refreshEta()
-        emit()
       }
     }
     await Promise.all(Array.from({ length: concurrency }, () => worker()))
@@ -377,7 +442,8 @@ async function run(
         sentBytes: bytes,
         cached,
         etaMs: 0,
-        error: fatal
+        error: fatal,
+        ...live()
       })
       useLauncher.getState().toast('error', '汉化翻译中断', fatal)
       return
@@ -396,7 +462,9 @@ async function run(
     sentBytes: bytes,
     cached,
     etaMs: 0,
-    error: ''
+    error: '',
+    ...live(),
+    activeBatches: []
   })
   const translated = Object.keys(translations).length
   useLauncher
@@ -461,4 +529,14 @@ export function translationFileById(
 ): TranslationFileView | null {
   if (!fileId || !snapshot.scan) return null
   return snapshot.scan.files.find((file) => file.id === fileId) ?? null
+}
+export function resumeTranslationSession(): void {
+  if (!lastRunOptions || snapshot.busy) return
+  void run(
+    lastRunOptions.instanceId,
+    lastRunOptions.scan,
+    lastRunOptions.fileIds,
+    lastRunOptions.glossary,
+    false
+  )
 }

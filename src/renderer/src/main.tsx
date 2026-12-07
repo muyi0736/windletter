@@ -27,6 +27,7 @@ import './styles/backup-manager.css'
 import './styles/update-explain.css'
 import './styles/launcher-update.css'
 import './styles/translation.css'
+import './styles/translation-live.css'
 import './styles/refresh.css'
 import './styles/twin-archive.css'
 
