@@ -770,7 +770,8 @@ function parseGenericJson(text: string): Record<string, unknown> {
 
 function scanGenericLang(
   gameDir: string,
-  rel: string
+  rel: string,
+  onlyKeys: Set<string> | null = null
 ): Promise<ScannedFile | null> {
   return (async () => {
     const abs = safeJoin(gameDir, rel)
@@ -825,6 +826,10 @@ function scanGenericLang(
     if (isJson && jsonSource) {
       for (const [key, value] of Object.entries(jsonSource)) {
         if (typeof value !== 'string') continue
+        if (onlyKeys && !onlyKeys.has(key)) {
+          file.skipped += 1
+          continue
+        }
         const existing = jsonTarget?.[key]
         if (typeof existing === 'string' && existing.trim()) {
           file.skipped += 1
@@ -867,7 +872,9 @@ function scanGenericLang(
         const key = match[2].trim()
         const valueStart = offset + line.indexOf(match[3], match[1].length + match[2].length)
         const value = match[3]
-        if (targetKeys.has(key)) {
+        if (onlyKeys && !onlyKeys.has(key)) {
+          file.skipped += 1
+        } else if (targetKeys.has(key)) {
           file.skipped += 1
         } else if (looksTranslatable(value, 'lang')) {
           const lead = (value.match(/^\s*/) ?? [''])[0]
@@ -1776,32 +1783,14 @@ async function scanShaderPacks(
 async function scanOne(
   gameDir: string,
   rel: string,
-  scanChapters: boolean
+  scanChapters: boolean,
+  onlyKeys: Set<string> | null = null
 ): Promise<ScannedFile | null> {
   if (isFtbLangSource(rel)) return scanFtbLang(gameDir, rel)
-  if (isGenericLangSource(rel)) return scanGenericLang(gameDir, rel)
+  if (isGenericLangSource(rel)) return scanGenericLang(gameDir, rel, onlyKeys)
   if (scanChapters && isFtbChapter(rel)) return scanChapter(gameDir, rel)
   if (isConfigSource(rel)) return scanConfig(gameDir, rel)
   return null
-}
-
-async function hasChineseFtbLang(gameDir: string): Promise<boolean> {
-  const root = safeJoin(gameDir, FTB_LANG_ROOT)
-  if (!(await pathExists(root))) return false
-  const dir = join(root, 'zh_cn')
-  if (await pathExists(dir)) {
-    const files = await walkFiles(dir, () => true, 1)
-    if (files.length > 0) return true
-  }
-  const files = await walkFiles(root, (rel) => /(^|\/)zh_cn[^/]*\.(?:snbt|json5?|json)$/i.test(rel), 2000)
-  for (const rel of files) {
-    try {
-      if ((await fs.stat(safeJoin(root, rel))).size > 8) return true
-    } catch {
-      /* ignore */
-    }
-  }
-  return false
 }
 
 function normalizeScope(raw: unknown): TranslationScanScope {
@@ -1834,27 +1823,37 @@ async function collectFiles(
   )) {
     ftbQueue.push(`${FTB_LANG_ROOT}/${rel}`)
   }
-  if (scope !== 'ftb') {
-    for (const root of ['kubejs/assets', 'resourcepacks', 'config']) {
-      const abs = safeJoin(gameDir, root)
-      if (!(await pathExists(abs))) continue
-      for (const rel of await walkFiles(
-        abs,
-        (item) => isGenericLangSource(`${root}/${item}`),
-        1600
-      )) {
-        langQueue.push(`${root}/${rel}`)
-      }
+  const genericRoots =
+    scope === 'ftb' ? ['kubejs/assets', 'resourcepacks'] : ['kubejs/assets', 'resourcepacks', 'config']
+  for (const root of genericRoots) {
+    const abs = safeJoin(gameDir, root)
+    if (!(await pathExists(abs))) continue
+    for (const rel of await walkFiles(
+      abs,
+      (item) => isGenericLangSource(`${root}/${item}`),
+      1600
+    )) {
+      langQueue.push(`${root}/${rel}`)
     }
   }
-  const hasZhCn = await hasChineseFtbLang(gameDir)
-  if (!hasZhCn) {
+  if (scope === 'all' || scope === 'ftb' || scope === 'text') {
     for (const rel of await walkFiles(
       chapterRoot,
       (item) => /\.(?:snbt|json5?)$/i.test(item),
       1200
     )) {
       chapterQueue.push(`${FTB_CHAPTER_ROOT}/${rel}`)
+    }
+  }
+  const questKeys = new Set<string>()
+  if (scope === 'ftb') {
+    for (const rel of chapterQueue) {
+      try {
+        const text = await fs.readFile(safeJoin(gameDir, rel), 'utf8')
+        for (const match of text.matchAll(/\{([A-Za-z0-9_./:-]+)\}/g)) questKeys.add(match[1])
+      } catch {
+        /* chapter unreadable */
+      }
     }
   }
   if (scope !== 'ftb') {
@@ -1872,7 +1871,7 @@ async function collectFiles(
 
   const textQueue =
     scope === 'ftb'
-      ? [...ftbQueue, ...chapterQueue]
+      ? [...ftbQueue, ...chapterQueue, ...langQueue]
       : scope === 'config' || scope === 'mods' || scope === 'shader'
         ? []
         : [...ftbQueue, ...langQueue, ...chapterQueue]
@@ -1921,7 +1920,9 @@ async function collectFiles(
       break
     }
     try {
-      const file = item.file ?? (item.rel ? await scanOne(gameDir, item.rel, !hasZhCn) : null)
+      const file =
+        item.file ??
+        (item.rel ? await scanOne(gameDir, item.rel, true, scope === 'ftb' ? questKeys : null) : null)
       if (!file) continue
       if (file.segments.length === 0 && file.warnings.length === 0) continue
       segments += file.segments.length
