@@ -197,20 +197,16 @@ export async function translateBatch(
   let model: string | null = null
 
   const run = async (batch: TranslationBatchItem[], secondPass: boolean): Promise<void> => {
-    const payload = JSON.stringify(
-      {
-        context,
-        glossary,
-        items: batch.map((item) => ({
-          id: item.id,
-          text: item.text,
-          field: item.field ?? null,
-          kind: item.kind ?? null
-        }))
-      },
-      null,
-      2
-    )
+    const payload = JSON.stringify({
+      context,
+      glossary,
+      items: batch.map((item) => ({
+        id: item.id,
+        text: item.text,
+        field: item.field ?? null,
+        kind: item.kind ?? null
+      }))
+    })
     const result = await requestTranslations(endpoint, config.key, config.model, system, payload)
     sentBytes += result.sentBytes
     model = result.model ?? model

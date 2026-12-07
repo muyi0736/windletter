@@ -115,6 +115,7 @@ export async function saveTranslationGlossary(
 }
 
 let communityCache: Map<string, string> | null | undefined
+let communityCachePromise: Promise<Map<string, string> | null> | null = null
 let communityCount: number | undefined
 
 function communityGlossaryPath(): string {
@@ -131,27 +132,33 @@ function communityMetaPath(): string {
 
 async function loadCommunityGlossary(): Promise<Map<string, string> | null> {
   if (communityCache !== undefined) return communityCache
-  try {
-    const raw = gunzipSync(await fs.readFile(communityGlossaryPath())).toString('utf8')
-    const map = new Map<string, string>()
-    let start = 0
-    while (start < raw.length) {
-      let end = raw.indexOf('\n', start)
-      if (end < 0) end = raw.length
-      const line = raw.slice(start, end)
-      const tab = line.indexOf('\t')
-      if (tab > 0) {
-        const source = normalizePhrase(line.slice(0, tab))
-        const target = line.slice(tab + 1).trim()
-        if (source && target && !map.has(source)) map.set(source, target)
+  if (communityCachePromise) return communityCachePromise
+  communityCachePromise = (async () => {
+    try {
+      const raw = gunzipSync(await fs.readFile(communityGlossaryPath())).toString('utf8')
+      const map = new Map<string, string>()
+      let start = 0
+      while (start < raw.length) {
+        let end = raw.indexOf('\n', start)
+        if (end < 0) end = raw.length
+        const line = raw.slice(start, end)
+        const tab = line.indexOf('\t')
+        if (tab > 0) {
+          const source = normalizePhrase(line.slice(0, tab))
+          const target = line.slice(tab + 1).trim()
+          if (source && target && !map.has(source)) map.set(source, target)
+        }
+        start = end + 1
       }
-      start = end + 1
+      communityCache = map
+    } catch {
+      communityCache = null
     }
-    communityCache = map
-  } catch {
-    communityCache = null
-  }
-  return communityCache
+    return communityCache ?? null
+  })().finally(() => {
+    communityCachePromise = null
+  })
+  return communityCachePromise
 }
 
 export async function getCommunityGlossaryCount(): Promise<number> {
@@ -289,4 +296,8 @@ export async function mergeCommunityGlossary(
     if (selected.size >= max) break
   }
   return [...selected.values()].slice(0, max)
+}
+
+export function warmCommunityGlossary(): void {
+  void loadCommunityGlossary().catch(() => undefined)
 }
