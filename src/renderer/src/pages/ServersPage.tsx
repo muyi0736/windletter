@@ -17,6 +17,7 @@ import {
 import type {
   LanRoom,
   MultiplayerConfig,
+  MultiplayerDiagnosticView,
   MultiplayerRelayProbe,
   MultiplayerStatus,
   ServerPlayerSample,
@@ -33,6 +34,38 @@ import { ServerMotd } from '../components/ServerMotd'
 import { PlayerAvatar } from '../components/visuals'
 
 const REFRESH_INTERVAL = 60_000
+const LAST_LAN_KEY = 'windletter.lan.last-rooms'
+
+function readLastLan(): { rooms: LanRoom[]; at: number } | null {
+  try {
+    const raw = localStorage.getItem(LAST_LAN_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { rooms?: unknown; at?: unknown }
+    if (!Array.isArray(parsed.rooms) || typeof parsed.at !== 'number') return null
+    const rooms = parsed.rooms.filter(
+      (room): room is LanRoom =>
+        Boolean(room) &&
+        typeof (room as LanRoom).address === 'string' &&
+        typeof (room as LanRoom).port === 'number' &&
+        typeof (room as LanRoom).motd === 'string'
+    )
+    return rooms.length > 0 ? { rooms, at: parsed.at } : null
+  } catch {
+    return null
+  }
+}
+
+function saveLastLan(rooms: LanRoom[]): void {
+  try {
+    if (rooms.length === 0) {
+      localStorage.removeItem(LAST_LAN_KEY)
+      return
+    }
+    localStorage.setItem(LAST_LAN_KEY, JSON.stringify({ rooms, at: Date.now() }))
+  } catch {
+    /* 本地存储不可用时忽略 */
+  }
+}
 
 function encodeLanInvite(room: LanRoom): string {
   const raw = `${room.address}:${room.port}|${room.motd}`
@@ -84,11 +117,15 @@ export function ServersPage() {
   const [deleting, setDeleting] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [probingId, setProbingId] = useState<string | null>(null)
-  const [lanRooms, setLanRooms] = useState<LanRoom[]>([])
+  const [lanRooms, setLanRooms] = useState<LanRoom[]>(() => readLastLan()?.rooms ?? [])
+  const [lanScannedAt, setLanScannedAt] = useState<number>(() => readLastLan()?.at ?? 0)
   const [lanScanning, setLanScanning] = useState(false)
   const [lanInviteOpen, setLanInviteOpen] = useState(false)
   const [lanInvite, setLanInvite] = useState('')
   const [lanError, setLanError] = useState('')
+  const [diag, setDiag] = useState<MultiplayerDiagnosticView | null>(null)
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [diagError, setDiagError] = useState('')
   const [wanOpen, setWanOpen] = useState(false)
   const [wanStatus, setWanStatus] = useState<MultiplayerStatus>({
     phase: 'idle',
@@ -153,6 +190,8 @@ export function ServersPage() {
     try {
       const result = await window.ccl.lan.scan()
       setLanRooms(result.rooms)
+      setLanScannedAt(Date.now())
+      saveLastLan(result.rooms)
       if (result.rooms.length === 0) {
         setLanError('没有发现局域网世界：房主需要先在游戏里「对局域网开放」。')
       }
@@ -160,6 +199,25 @@ export function ServersPage() {
       setLanError(cleanError(cause))
     } finally {
       setLanScanning(false)
+    }
+  }
+
+  const runDiagnostics = async (): Promise<void> => {
+    if (diagBusy) return
+    setDiagBusy(true)
+    setDiagError('')
+    try {
+      const result = await window.ccl.multiplayer.diagnose()
+      setDiag(result)
+      if (result.rooms.length > 0) {
+        setLanRooms(result.rooms)
+        setLanScannedAt(result.checkedAt)
+        saveLastLan(result.rooms)
+      }
+    } catch (cause) {
+      setDiagError(cleanError(cause))
+    } finally {
+      setDiagBusy(false)
     }
   }
 
@@ -441,7 +499,16 @@ export function ServersPage() {
             onClick={() => void scanLan()}
           >
             {lanScanning ? <Spinner size={14} /> : <Wifi size={14} />}
-            {lanScanning ? '扫描中' : '扫描局域网'}
+            {lanScanning ? '扫描中' : lanRooms.length > 0 ? '重新扫描' : '扫描局域网'}
+          </button>
+          <button
+            type="button"
+            className="button button--soft"
+            disabled={diagBusy}
+            onClick={() => void runDiagnostics()}
+          >
+            {diagBusy ? <Spinner size={14} /> : <Activity size={14} />}
+            {diagBusy ? '诊断中' : '联机诊断'}
           </button>
           <button
             type="button"
@@ -452,6 +519,44 @@ export function ServersPage() {
           </button>
         </div>
       </div>
+
+      {diagError && <div className="servers-lan-error">{diagError}</div>}
+
+      {diag && (
+        <div className="servers-diag card">
+          <div className="servers-diag-head">
+            <strong>联机诊断</strong>
+            <span>
+              {new Date(diag.checkedAt).toLocaleTimeString('zh-CN', {
+                hour: '2-digit',
+                minute: '2-digit',
+                second: '2-digit'
+              })}
+            </span>
+            <button
+              type="button"
+              className="button button--ghost button--sm"
+              onClick={() => setDiag(null)}
+            >
+              收起
+            </button>
+          </div>
+          <div className="servers-diag-checks">
+            {diag.checks.map((check) => (
+              <div className={`servers-diag-check is-${check.state}`} key={check.id}>
+                <i aria-hidden="true" />
+                <strong>{check.label}</strong>
+                <span>{check.detail}</span>
+              </div>
+            ))}
+          </div>
+          <div className="servers-diag-tips">
+            {diag.tips.map((tip) => (
+              <span key={tip}>· {tip}</span>
+            ))}
+          </div>
+        </div>
+      )}
 
       {lanInviteOpen && (
         <div className="servers-lan-invite card">
@@ -474,7 +579,19 @@ export function ServersPage() {
 
       {lanRooms.length > 0 && (
         <div className="servers-lan-rooms card">
-          <div className="servers-lan-rooms-head">发现 {lanRooms.length} 个局域网房间</div>
+          <div className="servers-lan-rooms-head">
+            发现 {lanRooms.length} 个局域网房间
+            {lanScannedAt > 0 && (
+              <span>
+                {' '}
+                · {new Date(lanScannedAt).toLocaleTimeString('zh-CN', {
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })}{' '}
+                扫描
+              </span>
+            )}
+          </div>
           {lanRooms.map((room) => (
             <div className="servers-lan-room" key={`${room.address}:${room.port}`}>
               <div className="servers-lan-room-copy">

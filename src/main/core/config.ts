@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, safeStorage } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
@@ -33,6 +33,35 @@ const SOURCES: DownloadSource[] = ['official', 'mirror']
 let data: ConfigData | null = null
 let configPath = ''
 let saveQueue: Promise<void> = Promise.resolve()
+
+const SEALED_TOKEN_PREFIX = 'enc:v1:'
+
+/**
+ * 账户令牌只在磁盘上加密，内存里的 StoredAccount 仍然保持明文，
+ * 这样 auth.ts 不需要改调用方式；旧 config 的明文会在下次 persist 时自动迁移。
+ */
+function sealToken(value: string): string {
+  if (!value) return ''
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return value
+    return `${SEALED_TOKEN_PREFIX}${safeStorage.encryptString(value).toString('base64')}`
+  } catch {
+    return value
+  }
+}
+
+function openToken(value: string): string {
+  if (!value) return ''
+  if (!value.startsWith(SEALED_TOKEN_PREFIX)) return value
+  try {
+    if (!safeStorage.isEncryptionAvailable()) return ''
+    return safeStorage.decryptString(
+      Buffer.from(value.slice(SEALED_TOKEN_PREFIX.length), 'base64')
+    )
+  } catch {
+    return ''
+  }
+}
 
 export function getConfigDir(): string {
   return app.getPath('userData')
@@ -292,14 +321,30 @@ export async function loadConfig(): Promise<void> {
   }
 
   const accounts = Array.isArray(parsed.accounts)
-    ? parsed.accounts.filter(
-        (a): a is StoredAccount =>
-          !!a &&
-          typeof a.id === 'string' &&
-          typeof a.name === 'string' &&
-          typeof a.uuid === 'string' &&
-          (a.type === 'offline' || a.type === 'microsoft')
-      )
+    ? parsed.accounts
+        .filter(
+          (a): a is StoredAccount =>
+            !!a &&
+            typeof a.id === 'string' &&
+            typeof a.name === 'string' &&
+            typeof a.uuid === 'string' &&
+            (a.type === 'offline' || a.type === 'microsoft')
+        )
+        .map((account) => ({
+          ...account,
+          accessToken:
+            typeof account.accessToken === 'string' ? openToken(account.accessToken) : '',
+          refreshToken:
+            typeof account.refreshToken === 'string' && account.refreshToken
+              ? openToken(account.refreshToken)
+              : undefined,
+          clientId:
+            typeof account.clientId === 'string' && account.clientId
+              ? account.clientId
+              : undefined,
+          expiresAt:
+            typeof account.expiresAt === 'number' ? account.expiresAt : undefined
+        }))
     : []
   const activeId =
     typeof parsed.activeAccountId === 'string' && accounts.some((a) => a.id === parsed.activeAccountId)
@@ -327,6 +372,11 @@ async function persist(): Promise<void> {
   // 构建注入的共享 key 不落盘成明文；用户自填 key 仍保留在本地配置。
   const snapshot = {
     ...data,
+    accounts: data.accounts.map((account) => ({
+      ...account,
+      accessToken: sealToken(account.accessToken),
+      refreshToken: account.refreshToken ? sealToken(account.refreshToken) : undefined
+    })),
     settings: {
       ...data.settings,
       curseForgeApiKey:

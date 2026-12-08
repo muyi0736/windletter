@@ -246,7 +246,7 @@ export function AccountModal() {
         footer={
           <div className="account-privacy">
             <ShieldCheck size={14} />
-            <span>账户凭据只保存在本机配置文件中，不会上传到任何第三方服务器。</span>
+            <span>登录令牌使用系统加密保存在本机配置中；不会上传到第三方服务器。</span>
           </div>
         }
       >
@@ -433,7 +433,9 @@ export function AccountModal() {
                   </span>
                   <div>
                     <strong>使用微软账户登录</strong>
-                    <p>采用微软设备代码授权，启动器不会接触你的密码或令牌。</p>
+                    <p>
+                      采用微软设备代码授权，启动器不会接触你的密码；登录令牌经系统加密后保存在本机。
+                    </p>
                   </div>
                 </div>
                 {msStage === 'error' && msMessage && (

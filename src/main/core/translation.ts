@@ -2014,7 +2014,7 @@ export async function scanTranslation(
     glossary,
     communityGlossaryCount,
     aiEnabled: ai.enabled,
-    aiModel: ai.enabled ? ai.model : null,
+    aiModel: ai.enabled ? ai.translationModel || ai.model : null,
     resourcePack: await resourcePackInfo(gameDir, instance),
     warnings
   }

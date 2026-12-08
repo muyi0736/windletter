@@ -112,6 +112,7 @@ import {
 import { getAiConfigView, listAiModels, updateAiConfig } from './core/ai'
 import { scanLanRooms } from './core/lan'
 import {
+  diagnoseMultiplayer,
   getMultiplayerConfig,
   getMultiplayerStatus,
   joinMultiplayer,
@@ -954,6 +955,7 @@ function registerIpc(): void {
   ipcMain.handle('multiplayer:probe-relays', (_event, relays: unknown) =>
     probeMultiplayerRelays(relays)
   )
+  ipcMain.handle('multiplayer:diagnose', () => diagnoseMultiplayer())
   ipcMain.handle('multiplayer:start-host', (_event, input: unknown) => {
     const value = input && typeof input === 'object' ? (input as Record<string, unknown>) : {}
     const port = Number(value.port)

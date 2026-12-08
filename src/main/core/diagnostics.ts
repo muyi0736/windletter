@@ -1,5 +1,6 @@
 import AdmZip from 'adm-zip'
 import { createHash } from 'node:crypto'
+import { inflateRawSync } from 'node:zlib'
 import { constants as fsConstants, promises as fs } from 'node:fs'
 import { basename, join } from 'node:path'
 import os from 'node:os'
@@ -47,6 +48,7 @@ interface ScannedMod {
   version: string
   environment: 'client' | 'server' | 'both'
   requires: ModDependency[]
+  provides: string[]
   loader: 'fabric' | 'quilt' | 'forge' | 'unknown'
 }
 
@@ -315,7 +317,7 @@ export async function runDiagnostics(instanceId: string): Promise<DiagnosticRepo
     )
   }
 
-  const scan = await scanMods(gameDir)
+  const scan = await scanMods(gameDir, instance.loader)
   issues.push(...scan.issues)
   const enabledMods = scan.mods.filter((mod) => mod.enabled)
 
@@ -670,7 +672,7 @@ async function checkGameFiles(
   }
 }
 
-async function scanMods(gameDir: string): Promise<ModScan> {
+async function scanMods(gameDir: string, loader: InstanceLoader): Promise<ModScan> {
   const dir = join(gameDir, 'mods')
   let entries: string[]
   try {
@@ -706,16 +708,27 @@ async function scanMods(gameDir: string): Promise<ModScan> {
 
     let metadata: Omit<ScannedMod, 'file' | 'enabled'> | null = null
     try {
-      metadata = readModMetadata(zip, entry)
-      for (const providedId of [...readProvidedIds(zip), ...readNestedIds(zip)]) {
+      metadata = readModMetadataFor(zip, entry, loader)
+    } catch (error) {
+      // 有些模组（例如 ReplayMod、Ars Nouveau）jar 内会重复打包目录条目。
+      // adm-zip 出于安全考虑拒绝这种条目，但 Fabric/Forge 能正常读取；
+      // 这里的失败只说明元数据扫描受限，不代表模组损坏。
+      if (loader === 'forge' || loader === 'neoforge') {
+        metadata = await readForgeMetadataFromFile(filePath)
+      }
+      if (!metadata) {
+        if (enabled) issues.push(unreadableModIssue(entry, error))
+        continue
+      }
+    }
+    // 嵌套 jar 枚举可能因重复条目失败，但顶层元数据已经读到了：
+    // 不能因为附属扫描失败就把这个模组本身丢掉，否则会误报它“缺失”。
+    try {
+      for (const providedId of [...readProvidedIds(zip), ...readNestedIds(zip, loader)]) {
         providedIds.add(providedId)
       }
-    } catch (error) {
-      // 有些模组（例如 ReplayMod）jar 内会重复打包 assets/ 目录。
-      // adm-zip 出于安全考虑拒绝这种条目，但 Fabric/Forge 能正常读取；
-      // 这只影响风信的元数据扫描，不应该让整次体检失败或误报文件损坏。
-      if (enabled) issues.push(unreadableModIssue(entry, error))
-      continue
+    } catch {
+      /* nested ids are best-effort */
     }
     if (!metadata) continue
     mods.push({ ...metadata, file: entry, enabled })
@@ -764,6 +777,7 @@ function readModMetadata(zip: AdmZip, file: string): Omit<ScannedMod, 'file' | '
         version?: string
         environment?: string
         depends?: Record<string, unknown>
+        provides?: unknown
       }
       if (data.id) {
         return {
@@ -781,6 +795,11 @@ function readModMetadata(zip: AdmZip, file: string): Omit<ScannedMod, 'file' | '
             range: dependencyRange(value),
             side: 'both' as const
           })),
+          provides: Array.isArray(data.provides)
+            ? data.provides
+                .filter((item): item is string => typeof item === 'string' && Boolean(item.trim()))
+                .map((item) => item.toLowerCase())
+            : [],
           loader: 'fabric'
         }
       }
@@ -817,6 +836,7 @@ function readModMetadata(zip: AdmZip, file: string): Omit<ScannedMod, 'file' | '
               range: dependencyRange(dependency.versions),
               side: 'both' as const
             })),
+          provides: [],
           loader: 'quilt'
         }
       }
@@ -825,25 +845,8 @@ function readModMetadata(zip: AdmZip, file: string): Omit<ScannedMod, 'file' | '
     }
   }
 
-  for (const path of ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']) {
-    const entry = zip.getEntry(path)
-    if (!entry || entry.header.size > 1_000_000) continue
-    try {
-      const parsed = parseForgeToml(entry.getData().toString('utf8'))
-      if (parsed.id) {
-        return {
-          id: parsed.id.toLowerCase(),
-          name: parsed.name || parsed.id,
-          version: parsed.version,
-          environment: 'both',
-          requires: parsed.dependencies,
-          loader: 'forge'
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
+  const forge = readForgeMetadata(zip)
+  if (forge) return forge
 
   const legacy = zip.getEntry('mcmod.info')
   if (legacy) {
@@ -860,6 +863,7 @@ function readModMetadata(zip: AdmZip, file: string): Omit<ScannedMod, 'file' | '
           version: String(first.version || ''),
           environment: 'both',
           requires: [],
+          provides: [],
           loader: 'forge'
         }
       }
@@ -869,6 +873,116 @@ function readModMetadata(zip: AdmZip, file: string): Omit<ScannedMod, 'file' | '
   }
 
   return null
+}
+
+function findRawZipEntry(
+  buffer: Buffer,
+  targets: string[]
+): { name: string; data: Buffer } | null {
+  let eocd = -1
+  const limit = Math.max(0, buffer.length - 65_557)
+  for (let index = buffer.length - 22; index >= limit; index -= 1) {
+    if (buffer.readUInt32LE(index) === 0x06054b50) {
+      eocd = index
+      break
+    }
+  }
+  if (eocd < 0) return null
+  const count = buffer.readUInt16LE(eocd + 10)
+  let offset = buffer.readUInt32LE(eocd + 16)
+  for (let index = 0; index < count; index += 1) {
+    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) return null
+    const method = buffer.readUInt16LE(offset + 10)
+    const compressedSize = buffer.readUInt32LE(offset + 20)
+    const nameLength = buffer.readUInt16LE(offset + 28)
+    const extraLength = buffer.readUInt16LE(offset + 30)
+    const commentLength = buffer.readUInt16LE(offset + 32)
+    const localOffset = buffer.readUInt32LE(offset + 42)
+    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength)
+    if (targets.includes(name)) {
+      if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
+        return null
+      }
+      const localNameLength = buffer.readUInt16LE(localOffset + 26)
+      const localExtraLength = buffer.readUInt16LE(localOffset + 28)
+      const start = localOffset + 30 + localNameLength + localExtraLength
+      const compressed = buffer.subarray(start, start + compressedSize)
+      try {
+        return {
+          name,
+          data: method === 0 ? Buffer.from(compressed) : inflateRawSync(compressed)
+        }
+      } catch {
+        return null
+      }
+    }
+    offset += 46 + nameLength + extraLength + commentLength
+  }
+  return null
+}
+
+// adm-zip 遇到重复目录条目会整体拒绝读取；这里直接按中央目录取单个
+// mods.toml，避免把 Ars Nouveau 这类正常模组当成“缺失”。
+async function readForgeMetadataFromFile(
+  filePath: string
+): Promise<Omit<ScannedMod, 'file' | 'enabled'> | null> {
+  try {
+    const buffer = await fs.readFile(filePath)
+    const entry = findRawZipEntry(buffer, ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml'])
+    if (!entry) return null
+    const parsed = parseForgeToml(entry.data.toString('utf8'))
+    if (!parsed.id) return null
+    return {
+      id: parsed.id.toLowerCase(),
+      name: parsed.name || parsed.id,
+      version: parsed.version,
+      environment: 'both',
+      requires: parsed.dependencies,
+      provides: parsed.ids.slice(1).map((value) => value.toLowerCase()),
+      loader: 'forge'
+    }
+  } catch {
+    return null
+  }
+}
+
+function readForgeMetadata(zip: AdmZip): Omit<ScannedMod, 'file' | 'enabled'> | null {
+  for (const path of ['META-INF/neoforge.mods.toml', 'META-INF/mods.toml']) {
+    const entry = zip.getEntry(path)
+    if (!entry || entry.header.size > 1_000_000) continue
+    try {
+      const parsed = parseForgeToml(entry.getData().toString('utf8'))
+      if (parsed.id) {
+        return {
+          id: parsed.id.toLowerCase(),
+          name: parsed.name || parsed.id,
+          version: parsed.version,
+          environment: 'both',
+          requires: parsed.dependencies,
+          provides: parsed.ids.slice(1).map((value) => value.toLowerCase()),
+          loader: 'forge'
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+  return null
+}
+
+// A multi-loader jar can carry both fabric.mod.json and mods.toml. Reading the
+// Fabric file on a Forge/NeoForge instance invents dependencies (fabric-api,
+// optional compat entries) that the actual loader never asks for.
+function readModMetadataFor(
+  zip: AdmZip,
+  file: string,
+  loader: InstanceLoader
+): Omit<ScannedMod, 'file' | 'enabled'> | null {
+  if (loader === 'forge' || loader === 'neoforge') {
+    const forge = readForgeMetadata(zip)
+    if (forge) return forge
+  }
+  return readModMetadata(zip, file)
 }
 
 function readProvidedIds(zip: AdmZip): string[] {
@@ -909,21 +1023,21 @@ function readProvidedIds(zip: AdmZip): string[] {
   return ids
 }
 
-function readNestedIds(zip: AdmZip): string[] {
+function readNestedIds(zip: AdmZip, loader: InstanceLoader): string[] {
   const ids: string[] = []
   let count = 0
   for (const entry of zip.getEntries()) {
     if (count >= 24) break
     if (entry.isDirectory) continue
     const name = entry.entryName.replace(/\\/g, '/')
-    if (!/META-INF\/(jars|library)\//i.test(name)) continue
+    if (!/META-INF\/(jars|jarjar|library|libraries)\//i.test(name)) continue
     if (!name.toLowerCase().endsWith('.jar')) continue
     if (entry.header.size > 20 * 1024 * 1024) continue
     count += 1
     try {
       const nested = new AdmZip(entry.getData())
-      const metadata = readModMetadata(nested, name)
-      if (metadata?.id) ids.push(metadata.id)
+      const metadata = readModMetadataFor(nested, name, loader)
+      if (metadata?.id) ids.push(metadata.id, ...metadata.provides)
     } catch {
       /* ignore nested malformed jar */
     }
@@ -933,11 +1047,13 @@ function readNestedIds(zip: AdmZip): string[] {
 
 function parseForgeToml(text: string): {
   id: string
+  ids: string[]
   name: string
   version: string
   dependencies: ModDependency[]
 } {
   let id = ''
+  const ids: string[] = []
   let name = ''
   let version = ''
   const dependencies: ModDependency[] = []
@@ -983,7 +1099,10 @@ function parseForgeToml(text: string): {
 
     if (section === 'mods') {
       const modId = line.match(/^modId\s*=\s*["']([^"']+)["']/)
-      if (modId && !id) id = modId[1]
+      if (modId) {
+        if (!id) id = modId[1]
+        ids.push(modId[1])
+      }
       const displayName = line.match(/^displayName\s*=\s*["']([^"']+)["']/)
       if (displayName && !name) name = displayName[1]
       const modVersion = line.match(/^version\s*=\s*["']([^"']+)["']/)
@@ -1006,13 +1125,17 @@ function parseForgeToml(text: string): {
         dependencySide = value === 'SERVER' ? 'server' : value === 'CLIENT' ? 'client' : 'both'
       }
       if (/^mandatory\s*=\s*false/i.test(line)) dependencyRequired = false
-      if (/^type\s*=\s*["']optional["']/i.test(line)) dependencyRequired = false
+      // NeoForge 的 incompatible/discouraged 表示“存在时需注意”，不是前置；
+      // 当成缺失前置会误报大量条目（例如 All The Leaks 的兼容性声明）。
+      if (/^type\s*=\s*["'](?:optional|incompatible|discouraged)["']/i.test(line)) {
+        dependencyRequired = false
+      }
       if (/^type\s*=\s*["']required["']/i.test(line)) dependencyRequired = true
     }
   }
   if (section === 'dependencies' && dependencySeen) finishDependency()
 
-  return { id, name, version, dependencies }
+  return { id, ids, name, version, dependencies }
 }
 
 function checkModDependencies(
@@ -1046,7 +1169,12 @@ function checkModDependencies(
     )
   }
 
-  const availableIds = new Set([...byId.keys(), ...providedIds, ...BUILTIN_MOD_IDS])
+  const availableIds = new Set([
+    ...byId.keys(),
+    ...providedIds,
+    ...mods.flatMap((mod) => mod.provides),
+    ...BUILTIN_MOD_IDS
+  ])
   const hasFabricApi = availableIds.has('fabric-api')
   const missing = new Map<string, ScannedMod[]>()
   const disabledOnly = new Map<string, ScannedMod[]>()
@@ -1170,8 +1298,13 @@ function satisfiesVersion(version: string, range: string): boolean | null {
   let checked = false
   for (const token of tokens) {
     const match = token.match(/^(>=|<=|>|<|=|~|\^)(.+)$/)
-    const operator = match?.[1] ?? '='
+    // Maven/Forge 里不带括号和操作符的裸版本是“软要求”，通常表示最低版本；
+    // 按精确相等比较会把正常的新版本误报成不匹配。
+    const operator = match?.[1] ?? '>='
     const targetText = match?.[2] ?? token
+    // 部分整合包把 CurseForge 项目 ID 写进 versionRange（如 8321864），
+    // 这不是版本号，无法比较，按未知处理而不是报“版本不匹配”。
+    if (!match && /^\d{5,}$/.test(targetText)) return null
     if (!/^\d/.test(targetText)) return null
     const target = parseVersion(targetText)
     if (!target) return null
@@ -1245,16 +1378,22 @@ async function analyzeLatestCrash(
   const issues = analyzeCrashText(crash.text, mods)
   const excerpt = collectExcerpt(crash.text, issues)
   if (!issues.length) {
-    issues.push(
-      issue(
+    issues.push({
+      ...issue(
         'crash-generic',
         'crash',
         'error',
         '游戏上次异常退出',
         '没有匹配到常见错误规则。下面是日志尾部，建议打开日志目录查看完整堆栈。',
         excerpt.slice(-8)
-      )
-    )
+      ),
+      confidence: 'low',
+      steps: [
+        '复制诊断信息，先查看崩溃报告里的第一条 Exception/Caused by。',
+        '禁用崩溃前最近新增或更新的模组，验证是否恢复。',
+        '确认问题后，把崩溃报告发给整合包作者或社区求助。'
+      ]
+    })
   }
   const summary =
     findCrashSummary(crash.text) || issues[0]?.title || '游戏异常退出'
@@ -1360,6 +1499,38 @@ const CRASH_RULES: {
     detail: '日志显示有模组要求比本次启动更高的 Java。打开实例的「启动设置」，把 Java 换到日志中要求的主版本（例如 Java 21）再启动；本机没有时先在设置里检测或下载对应 Java。'
   },
   {
+    id: 'crash-classpath',
+    pattern: /ClassNotFoundException|NoClassDefFoundError/i,
+    category: 'mods',
+    severity: 'error',
+    title: '缺少类或前置库',
+    detail: '堆栈里有类加载失败，通常是前置缺失、模组版本不匹配或 Java 版本不对。先看堆栈里出现的模组名和包名，优先重新下载该模组及其前置。'
+  },
+  {
+    id: 'crash-ticking',
+    pattern: /Exception ticking|Ticking (?:entity|block entity)|Exception in server tick loop|Ticking screen/i,
+    category: 'crash',
+    severity: 'error',
+    title: '游戏运行中崩溃（tick）',
+    detail: '某个实体、方块或模组在游戏刻更新时抛错。优先检查崩溃前新增的模组、近期更新的模组，以及崩溃报告里点名的方块/实体。'
+  },
+  {
+    id: 'crash-render',
+    pattern: /Exception rendering|Rendering (?:overlay|screen)|Render thread|Failed to render/i,
+    category: 'graphics',
+    severity: 'warning',
+    title: '渲染阶段崩溃',
+    detail: '问题出在画面渲染阶段，常见于光影、着色器、Sodium/Embeddium 或渲染类模组。先移除光影，再排查最近更新的渲染模组。'
+  },
+  {
+    id: 'crash-world',
+    pattern: /Failed to load (?:world|level)|World.*(?:corrupt|corruption)|Chunk.*(?:corrupt|corruption)/i,
+    category: 'files',
+    severity: 'error',
+    title: '存档或区块损坏',
+    detail: '游戏无法正常读取世界数据。先从备份恢复最近存档，再检查崩溃前是否安装过世界生成类模组。'
+  },
+  {
     id: 'crash-dependency',
     pattern: /Missing or unsupported mandatory dependencies|which is missing|Missing required|requires .+? which is missing|Mod ID: '?([^'\n]+)'?/i,
     category: 'mods',
@@ -1425,6 +1596,132 @@ const CRASH_RULES: {
   }
 ]
 
+const CRASH_STEP_GUIDE: Record<
+  string,
+  { confidence: 'high' | 'medium' | 'low'; steps: string[] }
+> = {
+  'crash-oom': {
+    confidence: 'high',
+    steps: [
+      '打开实例「启动设置」，把内存提高 1024–2048 MB 后重试。',
+      '先关闭光影/高分辨率材质，降低渲染距离。',
+      '如果仍然崩溃，检查是否有模组在泄露内存；用最近新增模组逐个排除。'
+    ]
+  },
+  'crash-java': {
+    confidence: 'high',
+    steps: [
+      '打开实例「启动设置」，换成本次游戏版本要求的 Java 主版本。',
+      '本机没有对应 Java 时，先到设置里检测或下载。',
+      '改完先不要加额外 JVM 参数，直接重新启动验证。'
+    ]
+  },
+  'crash-java-mod': {
+    confidence: 'high',
+    steps: [
+      '按崩溃日志里写的 Java 版本，在「启动设置」中指定对应运行时。',
+      '确认没有同时混用 Java 8/17/21 的启动参数。',
+      '重新启动后再看是否还提示模组要求 Java。'
+    ]
+  },
+  'crash-classpath': {
+    confidence: 'medium',
+    steps: [
+      '检查崩溃堆栈里出现的模组及其前置是否都已安装。',
+      '重新下载堆栈涉及的模组，排除下载不完整。',
+      '确认模组适用于当前 Minecraft 与加载器版本。'
+    ]
+  },
+  'crash-ticking': {
+    confidence: 'medium',
+    steps: [
+      '先禁用崩溃前最近新增或更新的模组，验证是否恢复。',
+      '按崩溃报告里的方块/实体名称查找对应模组。',
+      '确认问题模组后，更新到修复版本或暂时移除。'
+    ]
+  },
+  'crash-render': {
+    confidence: 'medium',
+    steps: [
+      '先移除光影和着色器包，再启动。',
+      '更新显卡驱动；如果是远程桌面/虚拟机，先在本机测试。',
+      '临时移除 Sodium、Embeddium 或最近更新的渲染模组。'
+    ]
+  },
+  'crash-world': {
+    confidence: 'high',
+    steps: [
+      '先从实例的「存档备份」恢复最近一次可用存档，不要继续写入当前世界。',
+      '检查崩溃前是否新增了世界生成/结构类模组。',
+      '恢复后先备份，再逐个启用可疑模组。'
+    ]
+  },
+  'crash-dependency': {
+    confidence: 'high',
+    steps: [
+      '在内容管理里补装日志点名的前置模组。',
+      '确认前置版本满足模组声明的版本范围。',
+      '装好后重新启动；仍报错时再看新的缺失 ID。'
+    ]
+  },
+  'crash-duplicate': {
+    confidence: 'high',
+    steps: [
+      '在实例「内容」里找到同名的多个版本。',
+      '只保留一个与当前 Minecraft/加载器匹配的版本。',
+      '不要只改扩展名，直接从内容管理里禁用或删除多余版本。'
+    ]
+  },
+  'crash-mixin': {
+    confidence: 'medium',
+    steps: [
+      '按堆栈里出现的模组，优先禁用最近更新的那个。',
+      '检查两个模组是否修改了同一个类；保留其中一个。',
+      '确认模组版本与 Minecraft 版本匹配。'
+    ]
+  },
+  'crash-corrupt': {
+    confidence: 'high',
+    steps: [
+      '重新下载崩溃报告里点名的 jar 文件。',
+      '如果不确定是哪个文件，先禁用最近新增的模组。',
+      '检查磁盘空间和下载缓存，避免文件再次损坏。'
+    ]
+  },
+  'crash-graphics': {
+    confidence: 'medium',
+    steps: [
+      '更新显卡驱动，并确认不是远程桌面/虚拟机环境。',
+      '移除光影和渲染优化模组后再试。',
+      '笔记本双显卡时，强制使用独立显卡启动 Java。'
+    ]
+  },
+  'crash-module': {
+    confidence: 'medium',
+    steps: [
+      '换用该 Minecraft 版本对应的官方 Java 主版本。',
+      '检查启动参数里是否有不兼容的 --add-opens/--add-exports。',
+      '恢复默认 JVM 参数后再启动。'
+    ]
+  },
+  'crash-binary': {
+    confidence: 'medium',
+    steps: [
+      '确认堆栈里的模组适用于当前 Minecraft 与加载器版本。',
+      '更新该模组及其前置到最新兼容版本。',
+      '如果刚更新过前置，尝试回退到上一个版本。'
+    ]
+  },
+  'crash-main': {
+    confidence: 'high',
+    steps: [
+      '在实例管理里执行「补全文件」。',
+      '仍然失败时重新安装该版本/整合包。',
+      '检查 Java 路径是否指向有效的 java.exe。'
+    ]
+  }
+}
+
 function analyzeCrashText(text: string, mods: ScannedMod[]): DiagnosticIssue[] {
   const lines = text.split(/\r?\n/)
   const issues: DiagnosticIssue[] = []
@@ -1450,22 +1747,38 @@ function analyzeCrashText(text: string, mods: ScannedMod[]): DiagnosticIssue[] {
             mods
           )
         : []
-    issues.push(
-      issue(rule.id, rule.category, rule.severity, rule.title, rule.detail, evidence, jarNames)
-    )
+    const guide = CRASH_STEP_GUIDE[rule.id]
+    issues.push({
+      ...issue(rule.id, rule.category, rule.severity, rule.title, rule.detail, evidence, jarNames),
+      confidence: guide?.confidence ?? 'medium',
+      steps: guide?.steps ?? []
+    })
   }
   return issues
 }
 
 function findJarNames(text: string, mods: ScannedMod[]): string[] {
   const fileSet = new Set(mods.map((mod) => mod.file.toLowerCase()))
+  const byId = new Map(mods.map((mod) => [mod.id.toLowerCase(), mod]))
   const result: string[] = []
-  const matches = text.match(/[A-Za-z0-9_.+\-]+\.jar/gi) ?? []
-  for (const match of matches) {
-    const name = basename(match)
-    if (fileSet.has(name.toLowerCase()) && !result.includes(name)) result.push(name)
+  const push = (file: string | undefined): void => {
+    if (!file || result.length >= 4) return
+    if (!result.some((item) => item.toLowerCase() === file.toLowerCase())) result.push(file)
   }
-  return result.slice(0, 4)
+  for (const match of text.match(/[A-Za-z0-9_.+\-]+\.jar/gi) ?? []) {
+    const name = basename(match)
+    if (fileSet.has(name.toLowerCase())) push(name)
+  }
+  // 崩溃报告常写 Mod ID / Suspected mod，而不是 jar 文件名。
+  for (const match of text.matchAll(
+    /(?:Mod\s*ID|modId|Suspected mods?)\s*[:=]\s*["']?([a-z][a-z0-9_.-]{2,})/gi
+  )) {
+    push(byId.get(match[1].toLowerCase())?.file)
+  }
+  for (const match of text.matchAll(/^--\s*Mod\s+([A-Za-z0-9_]+)\s*--$/gim)) {
+    push(byId.get(match[1].toLowerCase())?.file)
+  }
+  return result
 }
 
 function collectExcerpt(text: string, issues: DiagnosticIssue[]): string[] {

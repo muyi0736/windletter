@@ -33,7 +33,14 @@ import {
   Wrench,
   X
 } from 'lucide-react'
-import type { AccentName, AiConfigPatch, AiConfigView, HomeLayout, ThemeMode } from '@shared/types'
+import type {
+  AccentName,
+  AiConfigPatch,
+  AiConfigView,
+  AiThinkingMode,
+  HomeLayout,
+  ThemeMode
+} from '@shared/types'
 import { useLauncher } from '../store'
 import { applyAccent, applyTheme, customBackgroundUrls } from '../lib/appearance'
 import { cleanError, formatBytes, formatMemory, javaRequirement, loaderLabel } from '../lib/format'
@@ -192,6 +199,8 @@ export function SettingsPage() {
     enabled: false,
     baseUrl: '',
     model: '',
+    translationModel: '',
+    translationThinking: 'off' as AiThinkingMode,
     apiKey: ''
   })
   const [aiSaving, setAiSaving] = useState(false)
@@ -263,6 +272,8 @@ export function SettingsPage() {
           enabled: config.enabled,
           baseUrl: config.baseUrl,
           model: config.model,
+          translationModel: config.translationModel,
+          translationThinking: config.translationThinking,
           apiKey: ''
         })
       })
@@ -307,7 +318,9 @@ export function SettingsPage() {
       const patch: AiConfigPatch = {
         enabled: aiForm.enabled,
         baseUrl: aiForm.baseUrl.trim(),
-        model: aiForm.model.trim()
+        model: aiForm.model.trim(),
+        translationModel: aiForm.translationModel.trim(),
+        translationThinking: aiForm.translationThinking
       }
       if (aiForm.apiKey.trim()) patch.apiKey = aiForm.apiKey.trim()
       const next = await window.ccl.ai.updateConfig(patch)
@@ -1487,6 +1500,88 @@ export function SettingsPage() {
                   {aiModels.length > 0 && !aiManualModel && (
                     <span className="form-hint">共 {aiModels.length} 个模型，按名称排序。</span>
                   )}
+                </div>
+                <label className="form-field">
+                  <span className="form-label">翻译模型（可选）</span>
+                  {aiModels.length > 0 && !aiManualModel ? (
+                    <div className="text-input">
+                      <Sparkles size={13} />
+                      <select
+                        value={aiForm.translationModel}
+                        onChange={(event) =>
+                          setAiForm((form) => ({ ...form, translationModel: event.target.value }))
+                        }
+                        style={{
+                          border: 'none',
+                          background: 'transparent',
+                          outline: 'none',
+                          width: '100%',
+                          font: 'inherit',
+                          color: 'inherit'
+                        }}
+                      >
+                        <option value="">跟随主模型</option>
+                        {aiForm.translationModel &&
+                          !aiModels.includes(aiForm.translationModel) && (
+                            <option value={aiForm.translationModel}>
+                              {aiForm.translationModel}（当前）
+                            </option>
+                          )}
+                        {aiModels.map((model) => (
+                          <option key={model} value={model}>
+                            {model}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="text-input">
+                      <Sparkles size={13} />
+                      <input
+                        value={aiForm.translationModel}
+                        placeholder="留空跟随主模型，例如 qwen-plus"
+                        spellCheck={false}
+                        onChange={(event) =>
+                          setAiForm((form) => ({ ...form, translationModel: event.target.value }))
+                        }
+                      />
+                    </div>
+                  )}
+                  <span className="form-hint">
+                    只用于汉化翻译；故障诊断继续使用上面的主模型。留空即跟随主模型。
+                  </span>
+                </label>
+                <div className="form-field">
+                  <span className="form-label">翻译思考强度</span>
+                  <div className="text-input">
+                    <Sparkles size={13} />
+                    <select
+                      value={aiForm.translationThinking}
+                      onChange={(event) =>
+                        setAiForm((form) => ({
+                          ...form,
+                          translationThinking: event.target.value as AiThinkingMode
+                        }))
+                      }
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        outline: 'none',
+                        width: '100%',
+                        font: 'inherit',
+                        color: 'inherit'
+                      }}
+                    >
+                      <option value="off">关闭思考（推荐）</option>
+                      <option value="default">跟随服务默认</option>
+                      <option value="low">低（约 1024 token）</option>
+                      <option value="medium">中（约 4096 token）</option>
+                      <option value="high">高（约 16384 token）</option>
+                    </select>
+                  </div>
+                  <span className="form-hint">
+                    只对识别到的推理模型生效；服务端不支持时会自动退回普通请求。翻译默认关闭思考。
+                  </span>
                 </div>
                 <label className="form-field">
                   <span className="form-label">API Key</span>

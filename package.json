@@ -1,6 +1,6 @@
 {
   "name": "windletter-launcher",
-  "version": "0.60.64",
+  "version": "0.60.77",
   "private": true,
   "description": "月月月启动器 - 月无边。一个受 PCL2 启发的 Minecraft 启动器",
   "main": "./out/main/index.js",
@@ -18,7 +18,11 @@
     "glossary:build": "node scripts/build-community-glossary.mjs",
     "update:manifest": "node scripts/make-update-manifest.mjs",
     "test:download-log": "node scripts/download-log-format.test.cjs",
-    "dist": "node scripts/dist.mjs"
+    "dist": "node scripts/dist.mjs",
+    "release:check": "node scripts/release-check.mjs",
+    "release:check:full": "node scripts/release-check.mjs --release",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "build": {
     "appId": "com.windletter.launcher",
@@ -90,6 +94,7 @@
     "electron-builder": "^26.15.3",
     "electron-vite": "^6.0.0",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5"
+    "vite": "^8.3.5",
+    "vitest": "^5.1.2"
   }
 }

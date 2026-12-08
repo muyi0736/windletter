@@ -243,6 +243,7 @@ const api: LauncherApi = {
     getConfig: () => ipcRenderer.invoke('multiplayer:get-config'),
     setRelays: (relays) => ipcRenderer.invoke('multiplayer:set-relays', relays),
     probeRelays: (relays) => ipcRenderer.invoke('multiplayer:probe-relays', relays),
+    diagnose: () => ipcRenderer.invoke('multiplayer:diagnose'),
     startHost: (input) => ipcRenderer.invoke('multiplayer:start-host', input),
     join: (input) => ipcRenderer.invoke('multiplayer:join', input),
     stop: () => ipcRenderer.invoke('multiplayer:stop'),

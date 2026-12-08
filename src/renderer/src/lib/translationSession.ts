@@ -22,6 +22,7 @@ export interface TranslationSessionState {
   fileIds: string[]
   translations: Record<string, string>
   failed: string[]
+  failureReasons: Record<string, string>
   busy: boolean
   progress: { done: number; total: number }
   phase: 'select' | 'review' | 'applied'
@@ -46,6 +47,7 @@ const initial: TranslationSessionState = {
   fileIds: [],
   translations: {},
   failed: [],
+  failureReasons: {},
   busy: false,
   progress: { done: 0, total: 0 },
   phase: 'select',
@@ -166,6 +168,8 @@ async function run(
     snapshot.instanceId === instanceId ? { ...snapshot.translations } : {}
   const existingFailed =
     snapshot.instanceId === instanceId ? new Set(snapshot.failed) : new Set<string>()
+  const existingReasons =
+    snapshot.instanceId === instanceId ? { ...snapshot.failureReasons } : {}
   const pendingBase = segmentsOf(scan, fileIds, retryOnly)
   if (pendingBase.length === 0) {
     set({
@@ -174,6 +178,7 @@ async function run(
       fileIds,
       translations: existingTranslations,
       failed: [...existingFailed],
+      failureReasons: existingReasons,
       busy: false,
       phase: 'review',
       progress: { done: 0, total: 0 },
@@ -193,6 +198,7 @@ async function run(
       fileIds,
       translations: existingTranslations,
       failed: [...existingFailed],
+      failureReasons: existingReasons,
       busy: false,
       phase: 'review',
       progress: { done: 0, total: 0 },
@@ -209,6 +215,7 @@ async function run(
     fileIds,
     translations: existingTranslations,
     failed: [...existingFailed],
+    failureReasons: existingReasons,
     busy: true,
     phase: 'select',
     progress: { done: 0, total: pending.length },
@@ -229,6 +236,7 @@ async function run(
 
   const translations = existingTranslations
   const failed = new Set(existingFailed)
+  const failureReasons = existingReasons
   const warnings: string[] = []
   const total = pending.length
   const totalChars = pending.reduce((sum, segment) => sum + segment.source.length, 0)
@@ -247,6 +255,7 @@ async function run(
     totalChars,
     doneChars,
     startedAt,
+    failureReasons: { ...failureReasons },
     activeBatches: [...activeBatchMap.values()],
     batchTotal,
     batchDone,
@@ -271,6 +280,7 @@ async function run(
     if (!translatable) {
       translations[segment.id] = source
       failed.delete(segment.id)
+      delete failureReasons[segment.id]
       done += 1
       doneChars += source.length
       continue
@@ -279,6 +289,7 @@ async function run(
     if (entry && !hasProtected(segment.source)) {
       translations[segment.id] = entry.target
       failed.delete(segment.id)
+      delete failureReasons[segment.id]
       done += 1
       doneChars += segment.source.length
       cached += 1
@@ -312,6 +323,7 @@ async function run(
       for (const segment of list) {
         translations[segment.id] = translated
         failed.delete(segment.id)
+        delete failureReasons[segment.id]
         done += 1
         doneChars += segment.source.length
       }
@@ -331,7 +343,9 @@ async function run(
 
   if (done < total) {
     const reps = [...groups.values()].map((list) => list[0])
-    const batches = chunkItems(reps)
+    // Retrying means the previous attempt was too hard for the model; send
+    // smaller chunks so it is not forced into another split cascade.
+    const batches = chunkItems(reps, retryOnly ? 8 : 24, retryOnly ? 2400 : 5200)
     // 4 路并发：每个批次自身已经去重，互不重叠；上游限流时首个错误会让队列停下。
     const concurrency = Math.min(4, batches.length)
     batchTotal = batches.length
@@ -392,17 +406,23 @@ async function run(
           })
           if (generation !== currentGeneration) return
           const byId = new Map(result.items.map((item) => [item.id, item.text]))
+          const failureById = new Map((result.failures ?? []).map((item) => [item.id, item.reason]))
           const cacheItems: { text: string; translated: string }[] = []
           for (const rep of batch) {
             const list = groups.get(rep.source) ?? [rep]
             const text = byId.get(rep.id)
             if (!text) {
-              for (const segment of list) failed.add(segment.id)
+              const reason = failureById.get(rep.id) ?? '模型没有返回这一条译文'
+              for (const segment of list) {
+                failed.add(segment.id)
+                failureReasons[segment.id] = reason
+              }
               continue
             }
             for (const segment of list) {
               translations[segment.id] = text
               failed.delete(segment.id)
+              delete failureReasons[segment.id]
               done += 1
               doneChars += segment.source.length
             }
@@ -420,11 +440,14 @@ async function run(
           if (result.model) model = result.model
           consecutiveErrors = 0
         } catch (cause) {
-          for (const rep of batch) {
-            for (const segment of groups.get(rep.source) ?? [rep]) failed.add(segment.id)
-          }
           if (generation !== currentGeneration) return
           const message = cause instanceof Error ? cause.message : '翻译请求失败'
+          for (const rep of batch) {
+            for (const segment of groups.get(rep.source) ?? [rep]) {
+              failed.add(segment.id)
+              failureReasons[segment.id] = message
+            }
+          }
           consecutiveErrors += 1
           warnings.push(`批次失败：${message}`)
           if (isFatalTranslationError(message) || consecutiveErrors >= 3) {
@@ -528,9 +551,12 @@ export function clearTranslationSessionError(): void {
 
 export function setTranslationSessionItem(id: string, text: string): void {
   if (!id || !text.trim()) return
+  const nextReasons = { ...snapshot.failureReasons }
+  delete nextReasons[id]
   set({
     translations: { ...snapshot.translations, [id]: text.trim() },
     failed: snapshot.failed.filter((item) => item !== id),
+    failureReasons: nextReasons,
     phase: snapshot.phase === 'applied' ? 'review' : snapshot.phase
   })
 }

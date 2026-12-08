@@ -1,10 +1,11 @@
 import dgram from 'node:dgram'
 import net from 'node:net'
 import os from 'node:os'
+import { randomBytes } from 'node:crypto'
 import { open, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { getInstanceGameDir, listInstances } from './instances'
-import type { LanRoom, LanScanResult } from '../../shared/types'
+import type { LanRoom, LanScanResult, MultiplayerStunProbe } from '../../shared/types'
 
 const GROUP = '224.0.2.60'
 const PORT = 4445
@@ -156,5 +157,114 @@ export async function scanLanRooms(timeoutMs = 2800): Promise<LanScanResult> {
   return {
     rooms: discovered.sort((a, b) => b.lastSeen - a.lastSeen),
     addresses: localAddresses()
+  }
+}
+
+interface StunMapped {
+  mapped: string
+  port: number
+}
+
+function parseStunMapped(message: Buffer): StunMapped | null {
+  if (message.length < 20 || message.readUInt16BE(0) !== 0x0101) return null
+  let offset = 20
+  while (offset + 4 <= message.length) {
+    const type = message.readUInt16BE(offset)
+    const length = message.readUInt16BE(offset + 2)
+    const end = offset + 4 + length
+    if (end > message.length) break
+    if ((type === 0x0020 || type === 0x0001) && length >= 8) {
+      const value = message.subarray(offset + 4, end)
+      if (value[1] === 1) {
+        const mappedPort = value.readUInt16BE(2) ^ (type === 0x0020 ? 0x2112 : 0)
+        const ipBytes = Buffer.from(value.subarray(4, 8))
+        if (type === 0x0020) {
+          const mask = [0x21, 0x12, 0xa4, 0x42]
+          for (let index = 0; index < 4; index += 1) ipBytes[index] ^= mask[index]
+        }
+        return { mapped: `${[...ipBytes].join('.')}:${mappedPort}`, port: mappedPort }
+      }
+    }
+    offset += 4 + length + ((4 - (length % 4)) % 4)
+  }
+  return null
+}
+
+// 两个 STUN 服务器必须复用同一个本地 UDP 端口，映射端口才可比：
+// 一致 ≈ 锥形 NAT，变化 ≈ 对称 NAT，只有一个响应则无法判断。
+export async function probePublicMapping(timeoutMs = 3500): Promise<MultiplayerStunProbe> {
+  const socket = dgram.createSocket('udp4')
+  const jobs = [
+    { host: 'stun.l.google.com', port: 19302, txid: randomBytes(12) },
+    { host: 'stun1.l.google.com', port: 19302, txid: randomBytes(12) },
+    { host: 'stun.cloudflare.com', port: 3478, txid: randomBytes(12) }
+  ]
+  const byTransaction = new Map(jobs.map((job, index) => [job.txid.toString('hex'), index]))
+  const results: (StunMapped | null)[] = jobs.map(() => null)
+  const errors: (string | undefined)[] = jobs.map(() => undefined)
+
+  const outcome = await new Promise<{ results: (StunMapped | null)[]; errors: (string | undefined)[] }>(
+    (resolve) => {
+      let settled = false
+      let timer: NodeJS.Timeout | null = null
+      const finish = (): void => {
+        if (settled) return
+        settled = true
+        if (timer) clearTimeout(timer)
+        try {
+          socket.close()
+        } catch {
+          /* already closed */
+        }
+        resolve({ results: [...results], errors: [...errors] })
+      }
+      socket.on('error', (error) => {
+        errors.forEach((value, index) => {
+          errors[index] = value ?? error.message
+        })
+        finish()
+      })
+      socket.on('message', (message) => {
+        if (message.length < 20 || message.readUInt16BE(0) !== 0x0101) return
+        const index = byTransaction.get(message.subarray(8, 20).toString('hex'))
+        if (index === undefined || results[index]) return
+        const mapped = parseStunMapped(message)
+        if (!mapped) return
+        results[index] = mapped
+        if (results.every(Boolean)) finish()
+      })
+      timer = setTimeout(finish, timeoutMs)
+      jobs.forEach((job, index) => {
+        const packet = Buffer.alloc(20)
+        packet.writeUInt16BE(0x0001, 0)
+        packet.writeUInt16BE(0, 2)
+        packet.writeUInt32BE(0x2112a442, 4)
+        job.txid.copy(packet, 8)
+        try {
+          socket.send(packet, job.port, job.host, (error) => {
+            if (error) errors[index] = errors[index] ?? error.message
+          })
+        } catch (error) {
+          errors[index] =
+            errors[index] ?? (error instanceof Error ? error.message : 'STUN 不可用')
+        }
+      })
+    }
+  )
+
+  const hits = outcome.results.filter((item): item is StunMapped => item !== null)
+  if (hits.length === 0) {
+    return {
+      ok: false,
+      mapped: null,
+      mapping: 'unknown',
+      error: outcome.errors.find(Boolean) ?? 'UDP 公网映射不可用'
+    }
+  }
+  return {
+    ok: true,
+    mapped: hits[0].mapped,
+    mapping:
+      hits.length < 2 ? 'unknown' : hits[0].port === hits[1].port ? 'stable' : 'changes'
   }
 }

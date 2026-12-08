@@ -5,6 +5,7 @@ import {
   cancelTranslationSession,
   resumeTranslationSession
 } from '../lib/translationSession'
+import { classifyTranslationFailure } from '../lib/translationFailure'
 
 function formatDuration(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—'
@@ -57,6 +58,19 @@ export function TranslationLivePanel({ session }: { session: TranslationSessionS
     rows.sort((left, right) => rank[left.state] - rank[right.state] || right.total - left.total)
     return rows
   }, [session.scan, session.fileIds, session.translations, session.failed, session.activeBatches])
+
+  const failureSummary = useMemo(() => {
+    const rows = new Map<string, { label: string; count: number; sample: string }>()
+    for (const id of session.failed) {
+      const reason = session.failureReasons[id]
+      if (!reason) continue
+      const { label } = classifyTranslationFailure(reason)
+      const row = rows.get(label)
+      if (row) row.count += 1
+      else rows.set(label, { label, count: 1, sample: reason })
+    }
+    return [...rows.values()].sort((left, right) => right.count - left.count)
+  }, [session.failed, session.failureReasons])
 
   const total = session.progress.total
   if (total <= 0) return null
@@ -246,6 +260,17 @@ export function TranslationLivePanel({ session }: { session: TranslationSessionS
               </div>
             </div>
           </div>
+
+          {failureSummary.length > 0 && (
+            <div className="translation-live-failures">
+              <strong>失败原因</strong>
+              {failureSummary.map((row) => (
+                <span key={row.label} title={row.sample}>
+                  {row.label} · {row.count}
+                </span>
+              ))}
+            </div>
+          )}
 
           {session.warnings.length > 0 && (
             <div className="translation-live-warnings">

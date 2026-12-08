@@ -6,14 +6,18 @@ import net from 'node:net'
 import AdmZip from 'adm-zip'
 import { getCacheDir, getConfigDir } from './config'
 import { downloadFile } from './net'
+import { localAddresses, probePublicMapping, scanLanRooms } from './lan'
 import type {
   MultiplayerConfig,
+  MultiplayerDiagnosticCheck,
+  MultiplayerDiagnosticView,
   MultiplayerHostResult,
   MultiplayerInvitePayload,
   MultiplayerJoinResult,
   MultiplayerPeerInfo,
   MultiplayerRelayProbe,
-  MultiplayerStatus
+  MultiplayerStatus,
+  MultiplayerStunProbe
 } from '../../shared/types'
 
 /**
@@ -305,6 +309,108 @@ export async function probeMultiplayerRelays(list: unknown): Promise<Multiplayer
   const relays = normalizeRelays(list)
   if (relays.length === 0) throw new Error('没有可检测的共享节点')
   return Promise.all(relays.map((relay) => probeOne(relay)))
+}
+
+export async function diagnoseMultiplayer(): Promise<MultiplayerDiagnosticView> {
+  const config = await getMultiplayerConfig()
+  const emptyScan = { rooms: [], addresses: localAddresses() }
+  const [scan, relays, stun] = await Promise.all([
+    scanLanRooms(1800).catch(() => emptyScan),
+    probeMultiplayerRelays(config.relays).catch(() => [] as MultiplayerRelayProbe[]),
+    probePublicMapping().catch(
+      (): MultiplayerStunProbe => ({
+        ok: false,
+        mapped: null,
+        mapping: 'unknown',
+        error: '公网映射探测失败'
+      })
+    )
+  ])
+  const addresses = scan.addresses.length > 0 ? scan.addresses : localAddresses()
+  const usableRelays = relays.filter((relay) => relay.ok)
+  const checks: MultiplayerDiagnosticCheck[] = [
+    {
+      id: 'network',
+      label: '本机网络',
+      state: addresses.length > 0 ? 'ok' : 'fail',
+      detail: addresses.length > 0 ? addresses.join(' · ') : '没有检测到可用的 IPv4 地址'
+    },
+    {
+      id: 'rooms',
+      label: '游戏房间',
+      state: scan.rooms.length > 0 ? 'ok' : 'warn',
+      detail:
+        scan.rooms.length > 0
+          ? scan.rooms
+              .slice(0, 3)
+              .map((room) => `${room.motd} · ${room.port}`)
+              .join(' / ')
+          : '没有发现局域网世界，房主需要先在游戏里「对局域网开放」'
+    },
+    {
+      id: 'relay',
+      label: '共享节点',
+      state: usableRelays.length > 0 ? 'ok' : 'fail',
+      detail:
+        relays.length === 0
+          ? '没有配置共享节点'
+          : usableRelays.length > 0
+            ? `${usableRelays.length}/${relays.length} 可用 · ${usableRelays
+                .map((relay) => `${relay.address} ${relay.latencyMs ?? '—'}ms`)
+                .join(' / ')}`
+            : relays.map((relay) => `${relay.address} ${relay.error ?? '不可用'}`).join(' / ')
+    },
+    {
+      id: 'engine',
+      label: '联机引擎',
+      state: config.engineInstalled ? 'ok' : 'warn',
+      detail: config.engineInstalled
+        ? `EasyTier ${config.engineVersion} 已安装`
+        : `EasyTier ${config.engineVersion} 未安装，首次跨网络联机会自动下载（约 32MB）`
+    },
+    {
+      id: 'nat',
+      label: '公网 UDP 映射',
+      state: stun.ok ? (stun.mapping === 'changes' ? 'warn' : 'ok') : 'warn',
+      detail: stun.ok
+        ? stun.mapping === 'stable'
+          ? `可用 · ${stun.mapped} · 端口映射稳定`
+          : stun.mapping === 'changes'
+            ? `可用 · ${stun.mapped} · 端口每次变化（对称 NAT），直连困难`
+            : `可用 · ${stun.mapped}`
+        : `未取得映射：${stun.error ?? 'UDP 可能被防火墙拦截'}`
+    }
+  ]
+  const tips: string[] = []
+  if (scan.rooms.length === 0) {
+    tips.push('房主先进入世界 → Esc → 对局域网开放，等 2–3 秒再扫描。')
+  }
+  if (addresses.length > 1) {
+    tips.push('检测到多个 IPv4 网卡（可能包含 VPN/虚拟网卡）；扫描不到时可先临时禁用 VPN。')
+  }
+  if (usableRelays.length === 0) {
+    tips.push('共享节点不可达：检查防火墙，或在「跨网络联机」里换一个节点。')
+  }
+  if (!config.engineInstalled) {
+    tips.push('首次使用跨网络联机会自动下载 EasyTier 联机引擎。')
+  }
+  if (!stun.ok) {
+    tips.push('公网 UDP 探测失败不影响共享节点中继，跨网络联机走 TCP。')
+  }
+  if (tips.length === 0) {
+    tips.push('网络、房间、共享节点和引擎都正常，可以开始联机。')
+  }
+  return {
+    checkedAt: Date.now(),
+    addresses,
+    rooms: scan.rooms,
+    relays,
+    stun,
+    engineVersion: config.engineVersion,
+    engineInstalled: config.engineInstalled,
+    checks,
+    tips
+  }
 }
 
 /* ---------- 工具 ---------- */

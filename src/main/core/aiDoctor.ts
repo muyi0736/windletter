@@ -11,6 +11,7 @@ import type {
   DiagnosticReport
 } from '../../shared/types'
 import { getAiRuntimeConfig } from './ai'
+import { thinkingParams } from './aiThinking'
 import { availablePhysicalMemoryMb, computeAutoMemoryMb } from './autoMemory'
 import { getLogDir, getSettings } from './config'
 import { runDiagnostics } from './diagnostics'
@@ -89,26 +90,35 @@ export async function analyzeWithAi(instanceId: string): Promise<AiDiagnosisView
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS)
-  let response: Response
-  try {
-    response = await fetch(endpoint, {
+  const body: Record<string, unknown> = {
+    model: config.model,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: prompt }
+    ],
+    temperature: 0.2,
+    max_tokens: 4096,
+    stream: false
+  }
+  const optionalThinking = thinkingParams(config.model, 'off')
+  Object.assign(body, optionalThinking)
+  const send = (): Promise<Response> =>
+    fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(config.key ? { Authorization: `Bearer ${config.key}` } : {})
       },
-      body: JSON.stringify({
-        model: config.model,
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.2,
-        max_tokens: 1500,
-        stream: false
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal
     })
+  let response: Response
+  try {
+    response = await send()
+    if (!response.ok && response.status === 400 && Object.keys(optionalThinking).length > 0) {
+      for (const name of Object.keys(optionalThinking)) delete body[name]
+      response = await send()
+    }
   } catch (error) {
     if (controller.signal.aborted) throw new Error('AI 分析超时，请检查网络或换一个模型')
     throw new Error(`无法连接 AI 服务：${error instanceof Error ? error.message : '网络错误'}`)
@@ -146,7 +156,14 @@ export async function analyzeWithAi(instanceId: string): Promise<AiDiagnosisView
     unknown
   >
   const content = typeof message.content === 'string' ? message.content : ''
-  if (!content.trim()) throw new Error('AI 服务没有返回分析内容')
+  const finishReason = typeof first.finish_reason === 'string' ? first.finish_reason : ''
+  if (!content.trim()) {
+    throw new Error(
+      `AI 服务没有返回分析内容${
+        finishReason ? `（finish_reason=${finishReason}）` : ''
+      }。如果是推理模型，请关闭思考或换一个非推理模型后重试。`
+    )
+  }
 
   const parsed = parseAiJson(content)
   const actions = validateActions(parsed.actions, report, mods, instance)

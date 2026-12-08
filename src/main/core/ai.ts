@@ -1,7 +1,7 @@
 import { promises as fs } from 'node:fs'
 import { join } from 'node:path'
 import { safeStorage } from 'electron'
-import type { AiConfigPatch, AiConfigView } from '../../shared/types'
+import type { AiConfigPatch, AiConfigView, AiThinkingMode } from '../../shared/types'
 import { getConfigDir } from './config'
 
 interface AiFile {
@@ -9,6 +9,8 @@ interface AiFile {
   enabled: boolean
   baseUrl: string
   model: string
+  translationModel: string
+  translationThinking: AiThinkingMode
   apiKeySealed: string
 }
 
@@ -16,6 +18,8 @@ interface AiRuntimeConfig {
   enabled: boolean
   baseUrl: string
   model: string
+  translationModel: string
+  translationThinking: AiThinkingMode
   key: string | null
 }
 
@@ -24,6 +28,8 @@ const DEFAULT_CONFIG: AiFile = {
   enabled: false,
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
+  translationModel: '',
+  translationThinking: 'off',
   apiKeySealed: ''
 }
 
@@ -60,6 +66,11 @@ async function ensureLoaded(): Promise<AiFile> {
           typeof raw.model === 'string' && raw.model.trim()
             ? raw.model.trim().slice(0, 100)
             : DEFAULT_CONFIG.model,
+        translationModel:
+          typeof raw.translationModel === 'string'
+            ? raw.translationModel.trim().slice(0, 100)
+            : '',
+        translationThinking: normalizeThinking(raw.translationThinking),
         apiKeySealed:
           typeof raw.apiKeySealed === 'string' ? raw.apiKeySealed.slice(0, 4000) : ''
       }
@@ -82,6 +93,12 @@ async function persist(): Promise<void> {
     await fs.rename(tmp, path)
   })
   return saveQueue
+}
+
+function normalizeThinking(value: unknown): AiThinkingMode {
+  return value === 'default' || value === 'off' || value === 'low' || value === 'medium' || value === 'high'
+    ? value
+    : DEFAULT_CONFIG.translationThinking
 }
 
 function normalizeBaseUrl(value: unknown): string | null {
@@ -116,6 +133,8 @@ export async function getAiConfigView(): Promise<AiConfigView> {
     enabled: current.enabled,
     baseUrl: current.baseUrl,
     model: current.model,
+    translationModel: current.translationModel,
+    translationThinking: current.translationThinking,
     hasKey: Boolean(current.apiKeySealed),
     encryption: encryptionAvailable()
   }
@@ -128,6 +147,8 @@ export async function updateAiConfig(raw: unknown): Promise<AiConfigView> {
   let enabled = current.enabled
   let baseUrl = current.baseUrl
   let model = current.model
+  let translationModel = current.translationModel
+  let translationThinking = current.translationThinking
   let apiKeySealed = current.apiKeySealed
 
   if (patch.enabled !== undefined) enabled = patch.enabled === true
@@ -141,6 +162,13 @@ export async function updateAiConfig(raw: unknown): Promise<AiConfigView> {
       throw new Error('请填写模型名称')
     }
     model = patch.model.trim().slice(0, 100)
+  }
+  if (patch.translationModel !== undefined) {
+    translationModel =
+      typeof patch.translationModel === 'string' ? patch.translationModel.trim().slice(0, 100) : ''
+  }
+  if (patch.translationThinking !== undefined) {
+    translationThinking = normalizeThinking(patch.translationThinking)
   }
   if (patch.apiKey !== undefined) {
     if (patch.apiKey === null || !patch.apiKey.trim()) {
@@ -156,7 +184,15 @@ export async function updateAiConfig(raw: unknown): Promise<AiConfigView> {
     }
   }
 
-  config = { version: 1, enabled, baseUrl, model, apiKeySealed }
+  config = {
+    version: 1,
+    enabled,
+    baseUrl,
+    model,
+    translationModel,
+    translationThinking,
+    apiKeySealed
+  }
   await persist()
   return getAiConfigView()
 }
@@ -175,6 +211,8 @@ export async function getAiRuntimeConfig(): Promise<AiRuntimeConfig> {
     enabled: current.enabled,
     baseUrl: current.baseUrl,
     model: current.model,
+    translationModel: current.translationModel,
+    translationThinking: current.translationThinking,
     key
   }
 }

@@ -8,9 +8,10 @@ import type {
   LauncherSettings
 } from '../../shared/types'
 import { availablePhysicalMemoryMb, computeAutoMemoryMb } from './autoMemory'
+import { join } from 'node:path'
 import { getSettings } from './config'
 import { runDiagnostics } from './diagnostics'
-import { getInstance } from './instances'
+import { getInstance, getInstanceGameDir } from './instances'
 
 export interface CrashAssistTrigger {
   instanceId: string | null
@@ -39,7 +40,8 @@ export function deriveLocalActions(
 ): AiFixAction[] {
   const actions: AiFixAction[] = []
   const seen = new Set<string>()
-  for (const issue of report.issues) {
+  const focusIssues = [...(report.crash?.issues ?? []), ...report.issues]
+  for (const issue of focusIssues) {
     if (issue.severity === 'info') continue
     if (issue.category !== 'crash' && issue.category !== 'mods') continue
     for (const file of issue.modFiles) {
@@ -56,7 +58,7 @@ export function deriveLocalActions(
       })
     }
   }
-  const memoryIssue = report.issues.find(
+  const memoryIssue = focusIssues.find(
     (issue) => issue.category === 'memory' && issue.severity !== 'info'
   )
   if (memoryIssue) {
@@ -80,6 +82,22 @@ export function deriveLocalActions(
       })
     }
   }
+  // 崩溃没有明确点名的模组时，最近新增/替换的模组是最值得先试的变量。
+  if (actions.length === 0 && report.crash && report.changes) {
+    for (const file of [...report.changes.added, ...report.changes.changed].slice(0, 3)) {
+      const key = file.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      actions.push({
+        type: 'disable_mod',
+        title: `禁用最近变更的 ${file}`,
+        detail: '崩溃前这个模组刚被新增或替换，先禁用它验证是否与本次崩溃有关。文件会保留，可随时恢复。',
+        risk: 'medium',
+        file,
+        applicable: true
+      })
+    }
+  }
   return actions
 }
 
@@ -95,6 +113,11 @@ export async function buildCrashAssist(trigger: CrashAssistTrigger): Promise<Cra
     summary: trigger.message,
     issues: [],
     actions: [],
+    crashFile: null,
+    crashPath: null,
+    crashAt: null,
+    crashExcerpt: [],
+    recentChanges: null,
     lastServer: null,
     checkedAt: Date.now()
   }
@@ -102,16 +125,28 @@ export async function buildCrashAssist(trigger: CrashAssistTrigger): Promise<Cra
   try {
     const instance = await getInstance(trigger.instanceId)
     const report = await runDiagnostics(instance.id)
-    const issues = [...report.issues].sort(
+    const byId = new Map<string, DiagnosticIssue>()
+    for (const issue of [...(report.crash?.issues ?? []), ...report.issues]) {
+      if (!byId.has(issue.id)) byId.set(issue.id, issue)
+    }
+    const issues = [...byId.values()].sort(
       (left, right) => severityRank[left.severity] - severityRank[right.severity]
     )
     const settings = getSettings()
+    const crashPath = report.crash?.file
+      ? join(await getInstanceGameDir(instance.id), report.crash.file)
+      : null
     return {
       ...base,
       instanceName: instance.name,
       summary: report.crash?.summary ?? issues[0]?.title ?? trigger.message,
       issues: issues.slice(0, 6),
       actions: deriveLocalActions(report, instance, settings),
+      crashFile: report.crash?.file ?? null,
+      crashPath,
+      crashAt: report.crash?.createdAt ?? null,
+      crashExcerpt: report.crash?.excerpt.slice(-14) ?? [],
+      recentChanges: report.changes,
       lastServer: instance.lastServer ?? null
     }
   } catch {

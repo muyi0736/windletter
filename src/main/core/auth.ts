@@ -123,7 +123,7 @@ function buildDiagnostic(trace: AuthTrace): AuthDiagnosticView {
     if (failed?.stage === 'minecraft' && failed.httpStatus === 403) {
       verdict = 'not-allowlisted'
       summary =
-        'Minecraft Services 返回 403：这个 Client ID 尚未通过 allowlist，或审批结果还没有生效。'
+        'Minecraft Services 返回 403：当前应用可能未获准访问、审批尚未生效，或账户/网络环境被拒绝。请确认应用状态并重新运行登录自检。'
     } else if (failed?.stage === 'profile' && failed.httpStatus === 404) {
       verdict = 'no-ownership'
       summary = '微软登录本身已通过，但该账户没有 Minecraft Java 版所有权。'
@@ -287,7 +287,7 @@ async function exchangeMinecraft(
     )
     const message =
       login.status === 403
-        ? 'Minecraft Services 拒绝了这个 Client ID（403 Invalid app registration）。Allowlist 尚未通过，或审批结果还没有生效。'
+        ? 'Minecraft Services 拒绝了这个 Client ID（403 Invalid app registration）。可能是应用未获准、审批未生效，或当前账户/网络环境被拒绝。'
         : login.status === 401
           ? 'Minecraft Services 拒绝了 Xbox 令牌（401），请重新登录后再试。'
           : `Minecraft 登录失败（HTTP ${login.status}），请稍后重试。`

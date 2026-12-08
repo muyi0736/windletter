@@ -7,7 +7,7 @@ import { useLauncher } from '../store'
 
 const VERDICT_META: Record<AuthVerdict, { label: string; tone: BadgeTone }> = {
   passed: { label: '全部通过', tone: 'success' },
-  'not-allowlisted': { label: '未获放行', tone: 'danger' },
+  'not-allowlisted': { label: '403 被拒绝', tone: 'danger' },
   'no-ownership': { label: '无游戏所有权', tone: 'warning' },
   failed: { label: '自检失败', tone: 'danger' }
 }

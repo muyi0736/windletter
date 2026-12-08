@@ -555,9 +555,15 @@ export interface TranslationBatchRequest {
   glossary: TranslationGlossaryEntry[]
 }
 
+export interface TranslationBatchFailure {
+  id: string
+  reason: string
+}
+
 export interface TranslationBatchResult {
   items: { id: string; text: string }[]
   warnings: string[]
+  failures?: TranslationBatchFailure[]
   model: string | null
   sentBytes: number
 }
@@ -1348,6 +1354,8 @@ export interface DiagnosticIssue {
   detail: string
   evidence: string[]
   modFiles: string[]
+  confidence?: 'high' | 'medium' | 'low'
+  steps?: string[]
 }
 
 export interface CrashReportView {
@@ -1400,14 +1408,23 @@ export interface CrashAssistView {
   summary: string
   issues: DiagnosticIssue[]
   actions: AiFixAction[]
+  crashFile: string | null
+  crashPath: string | null
+  crashAt: number | null
+  crashExcerpt: string[]
+  recentChanges: ModFingerprintDiff | null
   lastServer: InstanceServerTarget | null
   checkedAt: number
 }
+
+export type AiThinkingMode = 'default' | 'off' | 'low' | 'medium' | 'high'
 
 export interface AiConfigView {
   enabled: boolean
   baseUrl: string
   model: string
+  translationModel: string
+  translationThinking: AiThinkingMode
   hasKey: boolean
   encryption: boolean
 }
@@ -1416,6 +1433,8 @@ export interface AiConfigPatch {
   enabled?: boolean
   baseUrl?: string
   model?: string
+  translationModel?: string
+  translationThinking?: AiThinkingMode
   apiKey?: string | null
 }
 
@@ -1489,6 +1508,32 @@ export interface MultiplayerRelayProbe {
   ok: boolean
   latencyMs: number | null
   error?: string
+}
+
+export interface MultiplayerStunProbe {
+  ok: boolean
+  mapped: string | null
+  mapping: 'stable' | 'changes' | 'unknown'
+  error?: string
+}
+
+export interface MultiplayerDiagnosticCheck {
+  id: 'network' | 'rooms' | 'relay' | 'engine' | 'nat'
+  label: string
+  state: 'ok' | 'warn' | 'fail'
+  detail: string
+}
+
+export interface MultiplayerDiagnosticView {
+  checkedAt: number
+  addresses: string[]
+  rooms: LanRoom[]
+  relays: MultiplayerRelayProbe[]
+  stun: MultiplayerStunProbe
+  engineVersion: string
+  engineInstalled: boolean
+  checks: MultiplayerDiagnosticCheck[]
+  tips: string[]
 }
 
 export interface MultiplayerHostResult {
@@ -2413,6 +2458,7 @@ export interface LauncherApi {
     getConfig: () => Promise<MultiplayerConfig>
     setRelays: (relays: string[]) => Promise<MultiplayerConfig>
     probeRelays: (relays: string[]) => Promise<MultiplayerRelayProbe[]>
+    diagnose: () => Promise<MultiplayerDiagnosticView>
     startHost: (input: { port: number; motd?: string }) => Promise<MultiplayerHostResult>
     join: (input: { code: string }) => Promise<MultiplayerJoinResult>
     stop: () => Promise<MultiplayerStatus>

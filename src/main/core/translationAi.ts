@@ -1,4 +1,6 @@
 import type {
+  AiThinkingMode,
+  TranslationBatchFailure,
   TranslationBatchItem,
   TranslationBatchRequest,
   TranslationBatchResult,
@@ -7,6 +9,7 @@ import type {
 import { getAiRuntimeConfig } from './ai'
 import { getInstance } from './instances'
 import { mergeCommunityGlossary } from './translationGlossary'
+import { thinkingParams } from './aiThinking'
 import { sameProtectedTokens } from './translationText'
 
 const AI_TIMEOUT_MS = 70_000
@@ -139,42 +142,57 @@ function glossaryMisses(
   return misses
 }
 
-async function requestTranslations(
+async function postChat(
   endpoint: string,
   key: string | null,
-  model: string,
-  system: string,
-  payload: string
-): Promise<{ items: { id: string; text: string }[]; model: string | null; sentBytes: number }> {
+  body: Record<string, unknown>
+): Promise<{ response: Response; raw: string }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS)
-  let response: Response
   try {
-    response = await fetch(endpoint, {
+    const response = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...(key ? { Authorization: `Bearer ${key}` } : {})
       },
-      body: JSON.stringify({
-        model,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: payload }
-        ],
-        temperature: 0.1,
-        max_tokens: 4096,
-        stream: false
-      }),
+      body: JSON.stringify(body),
       signal: controller.signal
     })
+    return { response, raw: await response.text() }
   } catch (error) {
     if (controller.signal.aborted) throw new Error('AI 翻译超时，请检查网络或换一个模型')
     throw new Error(`无法连接 AI 服务：${error instanceof Error ? error.message : '网络错误'}`)
   } finally {
     clearTimeout(timer)
   }
-  const raw = await response.text()
+}
+
+async function requestTranslations(
+  endpoint: string,
+  key: string | null,
+  model: string,
+  mode: AiThinkingMode,
+  system: string,
+  payload: string
+): Promise<{ items: { id: string; text: string }[]; model: string | null; sentBytes: number }> {
+  const body: Record<string, unknown> = {
+    model,
+    messages: [
+      { role: 'system', content: system },
+      { role: 'user', content: payload }
+    ],
+    temperature: 0.1,
+    max_tokens: 4096,
+    stream: false
+  }
+  const optional = thinkingParams(model, mode)
+  Object.assign(body, optional)
+  let { response, raw } = await postChat(endpoint, key, body)
+  if (!response.ok && response.status === 400 && Object.keys(optional).length > 0) {
+    for (const name of Object.keys(optional)) delete body[name]
+    ;({ response, raw } = await postChat(endpoint, key, body))
+  }
   if (!response.ok) throw new Error(`AI 服务返回 ${response.status}：${raw.slice(0, 240)}`)
   const parsed = parseItems(raw)
   return {
@@ -199,6 +217,7 @@ export async function translateBatch(
   const endpoint = /\/chat\/completions$/i.test(config.baseUrl)
     ? config.baseUrl
     : `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`
+  const translationModel = config.translationModel || config.model
   const system = `你是 Minecraft 整合包本地化译者。把用户给出的 items 中的 text 翻译成简体中文。
 规则：
 1. 只翻译自然语言；保持原意、语气和标点，不扩写、不解释、不合并条目。
@@ -214,8 +233,14 @@ export async function translateBatch(
   }
   const warnings: string[] = []
   const accepted = new Map<string, string>()
+  const failures = new Map<string, string>()
   let sentBytes = 0
   let model: string | null = null
+
+  const reject = (item: TranslationBatchItem, reason: string): void => {
+    failures.set(item.id, reason)
+    warnings.push(`${item.field ?? item.id}：${reason}`)
+  }
 
   const run = async (batch: TranslationBatchItem[], secondPass: boolean): Promise<void> => {
     const payload = JSON.stringify({
@@ -230,7 +255,14 @@ export async function translateBatch(
     })
     let result
     try {
-      result = await requestTranslations(endpoint, config.key, config.model, system, payload)
+      result = await requestTranslations(
+        endpoint,
+        config.key,
+        translationModel,
+        config.translationThinking,
+        system,
+        payload
+      )
     } catch (error) {
       if (batch.length > 1 && error instanceof RetryableBatchError) {
         const mid = Math.ceil(batch.length / 2)
@@ -246,26 +278,27 @@ export async function translateBatch(
     for (const item of batch) {
       const raw = byId.get(item.id)
       if (typeof raw !== 'string' || !raw.trim()) {
-        warnings.push(`${item.field ?? item.id}：AI 没有返回译文`)
+        reject(item, '模型没有返回这一条译文')
         continue
       }
       const text = raw.trim()
       if (!/[\u3400-\u9fff]/.test(text)) {
-        warnings.push(`${item.field ?? item.id}：结果没有中文，已保留原文`)
+        reject(item, '译文没有中文')
         continue
       }
       if (!sameProtectedTokens(item.text, text)) {
-        warnings.push(`${item.field ?? item.id}：占位符或 ID 不一致，已保留原文`)
+        reject(item, '占位符或 ID 被改动')
         continue
       }
       if (text.length > Math.max(2000, item.text.length * 6)) {
-        warnings.push(`${item.field ?? item.id}：译文异常过长，已保留原文`)
+        reject(item, '译文异常过长')
         continue
       }
       const misses = glossaryMisses(item.text, text, glossary)
       if (misses.length > 0) {
         warnings.push(`${item.field ?? item.id}：${misses.join('；')}`)
       }
+      failures.delete(item.id)
       accepted.set(item.id, text)
     }
     const missing = batch.filter((item) => !accepted.has(item.id))
@@ -275,9 +308,11 @@ export async function translateBatch(
   }
 
   await run(items, false)
+  const failureList: TranslationBatchFailure[] = [...failures].map(([id, reason]) => ({ id, reason }))
   return {
     items: [...accepted].map(([id, text]) => ({ id, text })),
     warnings: [...new Set(warnings)].slice(0, 20),
+    failures: failureList,
     model,
     sentBytes
   }

@@ -950,7 +950,14 @@ export function TranslationModal({
                                 <div className="translation-segment-head">
                                   <span>{segment.field}</span>
                                   <span>第 {segment.line} 行</span>
-                                  {failed.has(segment.id) && <em className="is-warn">失败，保留原文</em>}
+                                  {failed.has(segment.id) && (
+                                    <em
+                                      className="is-warn"
+                                      title={session.failureReasons[segment.id] ?? '失败，保留原文'}
+                                    >
+                                      失败，保留原文
+                                    </em>
+                                  )}
                                 </div>
                                 <p className="translation-segment-source">{segment.source}</p>
                                 {editingId === segment.id ? (
