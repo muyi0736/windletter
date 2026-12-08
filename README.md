@@ -12,7 +12,7 @@
 
 **月月月启动器**（Windletter）—— 一个受 PCL2 启发的 Minecraft Java 版启动器。Electron + React + TypeScript，界面与动效原创。
 
-<p align="center"><sub><b>v0.60.60</b> · Windows 10/11 x64 · MIT</sub></p>
+<p align="center"><sub><b>v0.60.77</b> · Windows 10/11 x64 · MIT</sub></p>
 
 ## 功能
 

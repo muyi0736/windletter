@@ -230,8 +230,8 @@ node node_modules/electron/install.js
 
 ### 已实现但未完成端到端验证
 
-- 微软正版登录：设备代码流、Xbox Live、XSTS、Minecraft 登录与令牌刷新均已实现；自有 Azure 应用已注册并完成到 `login_with_xbox` 的真实测试，目前按预期返回 403 `Invalid app registration`，AppID Review 已于 2026-10-24 提交，等待每周审核。
-- 登录自检（0.4.2）：账户窗口可逐步查看 OAuth、Xbox Live、XSTS、Minecraft Services 登录与档案的状态码/错误码，并复制脱敏诊断；403 会直接标记为 allowlist 未通过。
+- 微软正版登录：设备代码流、Xbox Live、XSTS、Minecraft 登录与令牌刷新均已实现；自有 Azure 应用已完成 allowlist 审批，2026-12 用户确认可直接登录。仍保留 403 诊断：若出现 `Invalid app registration`，优先检查应用审批是否生效、账户/网络环境是否被拒绝。
+- 登录自检（0.4.2）：账户窗口可逐步查看 OAuth、Xbox Live、XSTS、Minecraft Services 登录与档案的状态码/错误码，并复制脱敏诊断；403 会标记为“应用/环境被拒绝”，不再直接断言 allowlist 未通过。
 - 任务暂停/继续/取消已在测试数据中走通「运行 → 暂停 → 继续 → 取消」；取消启动、结束游戏按钮仍需完整 UI 回归。
 - Java 8/16/17 运行时下载：选择逻辑通用，实测覆盖 Java 21 / 25；Mojang 已不提供 Java 8 运行时，1.16.5 及更早的 Forge 包需要系统自备 Java 8。
 - Quilt 在 Java 21 及以下版本的启动：安装已实测，启动只验证到 Java 25 的预检拦截。
@@ -623,7 +623,7 @@ docs/                 交接与维护文档
 
 - 微软 access token / refresh token 目前以明文保存在 `config.json`。
 - 交接或备份时不要携带 `config.json`。
-- 后续建议接入 Electron `safeStorage` 加密令牌，或抽取到系统凭据管理器。
+- 0.60.77 起账户 access/refresh token 已使用 Electron `safeStorage` 加密落盘，旧明文配置会在下次保存时自动迁移；后续可评估系统凭据管理器。
 
 ---
 
@@ -631,7 +631,7 @@ docs/                 交接与维护文档
 
 按优先级排列：
 
-1. **微软正版登录受 allowlist 限制**。Minecraft Services 目前只放行白名单内的 Entra Client ID；新注册应用在最后一步会返回 403。AppID Review 已于 2026-10-24 提交，审核按周进行；获批前用账户窗口的「登录自检」确认状态（403 = 未通过，五步全绿 = 已放行）。0.4.9 起内置 Client ID，界面不再提供填写入口，外部启动器桥接也已从 UI 移除；allowlist 通过前，正版登录仍会停在最后一步。
+1. **微软正版登录已恢复，仍需保留 403 诊断**。自有 Entra 应用已完成 allowlist 审批，2026-12 用户确认可直接登录。若再次出现 403，优先检查应用审批是否生效、账户/网络环境是否被拒绝；用账户窗口的「登录自检」逐步确认，不要直接断言 allowlist 未通过。
 2. **Forge / NeoForge 安装依赖官方 installer**。已通过真实运行 installer 实现，安装期间会备份/恢复原版 jar；NeoForge 官方 Maven 在部分网络不可达，默认改用 `neoforged.forgecdn.net` 并改写 installer 内嵌地址。安装失败时错误信息会带 installer 尾部日志。
 3. **Quilt 在 Java 25 上不可用**。Quilt Loader 0.20.0-beta.9 仍使用 ASM 9.5，无法读取 Java 25 的 class 文件（major 69）。`modpacks.ts` 会在导入 26.x 的 Quilt 整合包时提前拦截；等 Quilt 上游升级 ASM 后需要移除该限制并回归测试。
 4. **整合包仅支持安装与版本选择**。下载中心可拉取 Modrinth 整合包的全量版本并指定安装；整包升级/回滚已在 0.32.0 移除，更新整合包请重新安装或导出后重新导入。
@@ -700,7 +700,7 @@ docs/                 交接与维护文档
 - [ ] 进入「实例」→ 从 Modrinth 安装一个 Fabric 整合包并启动成功。
 - [ ] 导入一个本地 `.mrpack`，确认 `overrides` 与 `client-overrides` 已写入实例目录。
 - [ ] 删除测试实例，确认共享原版文件/运行库仍在。
-- [ ] 如需微软登录，账户窗口直接登录（Client ID 已内置）；若报 403，用「登录自检」确认 allowlist 状态。
+- [ ] 微软登录已可用，账户窗口直接登录（Client ID 已内置）；若报 403，用「登录自检」确认应用审批/账户环境。
 - [ ] 如需打包，先试 `npm run dist`，失败再看第 3 节镜像/占用规避方案。
 - [ ] 不要复制旧机器的 `config.json`，除非明确需要迁移微软登录凭据。
 - [ ] 旧机器如仍有 `javaw.exe`（验证时启动的实例），在游戏内正常退出即可。

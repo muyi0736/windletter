@@ -31,6 +31,12 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
+      - name: Unit tests
+        run: npm test
+
+      - name: Release consistency check
+        run: npm run release:check
+
       - name: Build and package NSIS
         env:
           # 只在本步骤注入；不会出现在源码、日志或普通 PR 中。

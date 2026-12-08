@@ -14,7 +14,7 @@
 
 ## 用户数据
 
-用户自己的 AI key 通过 Electron `safeStorage`（Windows DPAPI）加密保存。用户自己填写的 CurseForge key 目前保存在本机 `config.json`，不要分享该文件。启动器不会上传账户令牌、存档、脚本或本地路径。
+用户自己的 AI key 通过 Electron `safeStorage`（Windows DPAPI）加密保存；微软账户的 access/refresh token 也使用 `safeStorage` 加密后写入 `config.json`，旧版明文配置会在下次保存时自动迁移。用户自己填写的 CurseForge key 目前保存在本机 `config.json`，不要分享该文件。启动器不会上传账户令牌、存档、脚本或本地路径。
 
 ## 报告问题
 
