@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
 import { PackagePlus, RefreshCw } from 'lucide-react'
 import { useLauncher } from './store'
 import { applyAccent, applyTheme } from './lib/appearance'
@@ -10,27 +10,54 @@ import { ToastStack } from './components/ToastStack'
 import { TaskDock } from './components/TaskDock'
 import { RunningGameNotice } from './components/RunningGameNotice'
 import { ConsoleDrawer } from './components/ConsoleDrawer'
-import { ManualPackModal } from './components/ManualPackModal'
-import { JavaIssueModal } from './components/JavaIssueModal'
-import { FaultDoctorModal } from './components/FaultDoctorModal'
-import { CrashAssistModal } from './components/CrashAssistModal'
 import { PowerCountdownBanner } from './components/PowerCountdownBanner'
-import { AccountModal } from './components/AccountModal'
-import { VersionPicker } from './components/VersionPicker'
-import { PresetModsModal } from './components/PresetModsModal'
 import { PresetCheckModal } from './components/PresetCheckModal'
 import { SplashScreen } from './components/SplashScreen'
 import { OnboardingGuide } from './components/OnboardingGuide'
 import { TranslationMiniPanel } from './components/TranslationMiniPanel'
 import { Logo } from './components/visuals'
-import { HomePage } from './pages/HomePage'
-import { HomePageClassic } from './pages/HomePageClassic'
-import { RhineHomePage } from './pages/RhineHomePage'
-import { InstancesPage } from './pages/InstancesPage'
-import { ServersPage } from './pages/ServersPage'
-import { DownloadsPage } from './pages/DownloadsPage'
-import { SettingsPage } from './pages/SettingsPage'
-import { MorePage } from './pages/MorePage'
+
+const HomePage = lazy(() => import('./pages/HomePage').then((m) => ({ default: m.HomePage })))
+const HomePageClassic = lazy(() =>
+  import('./pages/HomePageClassic').then((m) => ({ default: m.HomePageClassic }))
+)
+const RhineHomePage = lazy(() =>
+  import('./pages/RhineHomePage').then((m) => ({ default: m.RhineHomePage }))
+)
+const InstancesPage = lazy(() =>
+  import('./pages/InstancesPage').then((m) => ({ default: m.InstancesPage }))
+)
+const ServersPage = lazy(() =>
+  import('./pages/ServersPage').then((m) => ({ default: m.ServersPage }))
+)
+const DownloadsPage = lazy(() =>
+  import('./pages/DownloadsPage').then((m) => ({ default: m.DownloadsPage }))
+)
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
+const MorePage = lazy(() => import('./pages/MorePage').then((m) => ({ default: m.MorePage })))
+const FaultDoctorModal = lazy(() =>
+  import('./components/FaultDoctorModal').then((m) => ({ default: m.FaultDoctorModal }))
+)
+const CrashAssistModal = lazy(() =>
+  import('./components/CrashAssistModal').then((m) => ({ default: m.CrashAssistModal }))
+)
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({ default: m.AccountModal }))
+)
+const VersionPicker = lazy(() =>
+  import('./components/VersionPicker').then((m) => ({ default: m.VersionPicker }))
+)
+const PresetModsModal = lazy(() =>
+  import('./components/PresetModsModal').then((m) => ({ default: m.PresetModsModal }))
+)
+const ManualPackModal = lazy(() =>
+  import('./components/ManualPackModal').then((m) => ({ default: m.ManualPackModal }))
+)
+const JavaIssueModal = lazy(() =>
+  import('./components/JavaIssueModal').then((m) => ({ default: m.JavaIssueModal }))
+)
 
 const EMPTY_BACKGROUNDS: string[] = []
 
@@ -38,21 +65,34 @@ function CurrentPage() {
   const page = useLauncher((state) => state.page)
   const uiPreset = useLauncher((state) => state.settings?.uiPreset ?? 'classic')
   const homeLayout = useLauncher((state) => state.settings?.homeLayout ?? 'simple')
+  let content: ReactNode
   switch (page) {
     case 'instances':
-      return <InstancesPage />
+      content = <InstancesPage />
+      break
     case 'servers':
-      return <ServersPage />
+      content = <ServersPage />
+      break
     case 'downloads':
-      return <DownloadsPage />
+      content = <DownloadsPage />
+      break
     case 'settings':
-      return <SettingsPage />
+      content = <SettingsPage />
+      break
     case 'more':
-      return <MorePage />
+      content = <MorePage />
+      break
     default:
-      if (uiPreset === 'lunar') return <RhineHomePage />
-      return homeLayout === 'classic' ? <HomePageClassic /> : <HomePage />
+      content =
+        uiPreset === 'lunar' ? (
+          <RhineHomePage />
+        ) : homeLayout === 'classic' ? (
+          <HomePageClassic />
+        ) : (
+          <HomePage />
+        )
   }
+  return <Suspense fallback={<div className="page-loading">正在载入…</div>}>{content}</Suspense>
 }
 
 export default function App() {
@@ -73,6 +113,12 @@ export default function App() {
   const motion = useLauncher((state) => state.settings?.motion ?? 'system')
   const consoleOpen = useLauncher((state) => state.consoleOpen)
   const presetManagerOpen = useLauncher((state) => state.presetManagerOpen)
+  const accountModalOpen = useLauncher((state) => state.accountModalOpen)
+  const versionPickerOpen = useLauncher((state) => state.versionPickerOpen)
+  const diagnosticTarget = useLauncher((state) => state.diagnosticTarget)
+  const crashAssist = useLauncher((state) => state.crashAssist)
+  const manualPack = useLauncher((state) => state.manualPack)
+  const javaIssue = useLauncher((state) => state.javaIssue)
   const setPresetManagerOpen = useLauncher((state) => state.setPresetManagerOpen)
   const importLocalArchives = useLauncher((state) => state.importLocalArchives)
   const toast = useLauncher((state) => state.toast)
@@ -285,19 +331,20 @@ export default function App() {
           <RunningGameNotice />
           <TaskDock />
           <ConsoleDrawer />
-          <ManualPackModal />
-          <JavaIssueModal />
-          <FaultDoctorModal />
-          <CrashAssistModal />
           <PowerCountdownBanner />
-          <AccountModal />
-          <VersionPicker />
-          <PresetModsModal
-            open={presetManagerOpen}
-            onClose={() => setPresetManagerOpen(false)}
-          />
           <PresetCheckModal />
           <OnboardingGuide />
+          <Suspense fallback={null}>
+            {manualPack && <ManualPackModal />}
+            {javaIssue && <JavaIssueModal />}
+            {diagnosticTarget && <FaultDoctorModal />}
+            {crashAssist && <CrashAssistModal />}
+            {accountModalOpen && <AccountModal />}
+            {versionPickerOpen && <VersionPicker />}
+            {presetManagerOpen && (
+              <PresetModsModal open onClose={() => setPresetManagerOpen(false)} />
+            )}
+          </Suspense>
           <ToastStack />
         </>
       )}

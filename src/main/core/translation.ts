@@ -10,6 +10,7 @@ import type {
   TranslationBatchRequest,
   TranslationBatchResult,
   TranslationEnablePackResult,
+  TranslationExportResult,
   TranslationFileAction,
   TranslationFileKind,
   TranslationFileView,
@@ -2613,6 +2614,73 @@ export async function applyTranslation(
   scanCache = null
   await pruneBackups(instance.id)
   return { written, skipped, warnings: warnings.slice(0, 30) }
+}
+
+/** 把已应用的目标文件打包成 zip；路径保持实例内相对路径，方便合并或分享。 */
+export async function exportTranslationArchive(
+  instanceId: string,
+  rawPaths: unknown,
+  destination: string
+): Promise<TranslationExportResult> {
+  const instance = await getInstance(instanceId)
+  const gameDir = await getInstanceGameDir(instance.id)
+  const paths = Array.isArray(rawPaths)
+    ? rawPaths.filter(
+        (item): item is string => typeof item === 'string' && Boolean(item.trim())
+      )
+    : []
+  if (paths.length === 0) throw new Error('没有可导出的汉化文件')
+  const unique = [...new Set(paths.map((item) => item.replace(/\\/g, '/').trim()))].slice(
+    0,
+    MAX_FILES
+  )
+  const zip = new AdmZip()
+  const exported: string[] = []
+  let skipped = 0
+  let bytes = 0
+  for (const rel of unique) {
+    // 光影 zip 内的条目不是实例里的真实路径，不能直接打包。
+    if (rel.includes('!/')) {
+      skipped += 1
+      continue
+    }
+    try {
+      const abs = safeJoin(gameDir, rel)
+      const stat = await fs.stat(abs)
+      if (!stat.isFile()) throw new Error('not a file')
+      const data = await fs.readFile(abs)
+      zip.addFile(rel, data)
+      exported.push(rel)
+      bytes += data.byteLength
+    } catch {
+      skipped += 1
+    }
+  }
+  if (exported.length === 0) throw new Error('没有找到可导出的文件，可能已被移动或删除')
+  const stamp = new Date().toISOString()
+  const info = [
+    '月月月启动器 · 汉化文件导出',
+    `实例：${instance.name}`,
+    `游戏版本：${instance.gameVersion} / ${instance.loader}`,
+    `导出时间：${stamp}`,
+    `文件数：${exported.length}`,
+    '',
+    '压缩包内保持实例目录的相对路径：',
+    '- config/ftbquests/...：任务书原文或语言文件',
+    '- kubejs/assets/.../lang/zh_cn.json：语言文件',
+    '- resourcepacks/...：汉化资源包',
+    '- config/...：配置注释翻译',
+    '',
+    '分享给他人前请确认不包含个人存档、服务器列表或账户信息。'
+  ].join('\n')
+  zip.addFile('月月月汉化-说明.txt', Buffer.from(info, 'utf8'))
+  zip.writeZip(destination)
+  return {
+    path: destination,
+    files: exported.length,
+    skipped,
+    bytes
+  }
 }
 
 export { translateBatch }

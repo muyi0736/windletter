@@ -560,10 +560,17 @@ export interface TranslationBatchFailure {
   reason: string
 }
 
+export interface TranslationTokenUsage {
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+}
+
 export interface TranslationBatchResult {
   items: { id: string; text: string }[]
   warnings: string[]
   failures?: TranslationBatchFailure[]
+  usage?: TranslationTokenUsage
   model: string | null
   sentBytes: number
 }
@@ -619,6 +626,18 @@ export interface TranslationApplyResult {
   written: { path: string; backup: string | null; segments: number }[]
   skipped: { path: string; reason: string }[]
   warnings: string[]
+}
+
+export interface TranslationExportRequest {
+  instanceId: string
+  paths: string[]
+}
+
+export interface TranslationExportResult {
+  path: string
+  files: number
+  skipped: number
+  bytes: number
 }
 
 export interface KubeJsSaveRequest {
@@ -2375,6 +2394,7 @@ export interface LauncherApi {
     cachePut: (request: TranslationCachePutRequest) => Promise<number>
     preview: (request: TranslationPreviewRequest) => Promise<TranslationPreview>
     apply: (request: TranslationApplyRequest) => Promise<TranslationApplyResult>
+    exportArchive: (request: TranslationExportRequest) => Promise<TranslationExportResult | null>
     enablePack: (instanceId: string) => Promise<TranslationEnablePackResult>
   }
   workshop: {

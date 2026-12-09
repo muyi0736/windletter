@@ -127,6 +127,7 @@ import { analyzeWithAi, applyAiFix } from './core/aiDoctor'
 import {
   applyTranslation,
   enableTranslationPack,
+  exportTranslationArchive,
   previewTranslation,
   scanTranslation,
   translateBatch
@@ -363,6 +364,15 @@ if (memorySaver) {
 
 let mainWindow: BrowserWindow | null = null
 let allowClose = false
+let memoryTrimTimer: NodeJS.Timeout | null = null
+
+function scheduleAppMemoryTrim(): void {
+  if (!memorySaver || memoryTrimTimer) return
+  memoryTrimTimer = setTimeout(() => {
+    memoryTrimTimer = null
+    void releaseMemory('app').catch(() => undefined)
+  }, 1200)
+}
 let tray: Tray | null = null
 let prevTasksRunning = false
 const seenDoneTasks = new Set<string>()
@@ -1361,7 +1371,9 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
   })
 
   ipcMain.handle('translation:scan', async (_event, rawId: unknown, rawScope: unknown) => {
-    return scanTranslation(requireInstanceId(rawId), rawScope)
+    const result = await scanTranslation(requireInstanceId(rawId), rawScope)
+    scheduleAppMemoryTrim()
+    return result
   })
   ipcMain.handle('translation:glossary', () => getTranslationGlossary())
   ipcMain.handle('translation:save-glossary', (_event, raw: unknown) => {
@@ -1417,11 +1429,11 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
       bilingual: value.bilingual === true
     })
   })
-  ipcMain.handle('translation:apply', (_event, raw: unknown) => {
+  ipcMain.handle('translation:apply', async (_event, raw: unknown) => {
     if (!raw || typeof raw !== 'object') throw new Error('无效的应用请求')
     const value = raw as Record<string, unknown>
     const files = Array.isArray(value.files) ? value.files : []
-    return applyTranslation({
+    const result = await applyTranslation({
       instanceId: requireInstanceId(value.instanceId),
       bilingual: value.bilingual === true,
       files: files.map((item) => {
@@ -1441,6 +1453,34 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
         }
       })
     })
+    scheduleAppMemoryTrim()
+    return result
+  })
+
+  ipcMain.handle('translation:export-archive', async (_event, raw: unknown) => {
+    if (!raw || typeof raw !== 'object') throw new Error('无效的导出请求')
+    const value = raw as Record<string, unknown>
+    const instanceId = requireInstanceId(value.instanceId)
+    const instance = await getInstance(instanceId)
+    const paths = Array.isArray(value.paths) ? value.paths : []
+    if (paths.length === 0) throw new Error('没有可导出的汉化文件')
+    const safeName = instance.name.replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)
+    const stamp = new Date().toISOString().slice(0, 10)
+    const options = {
+      title: '导出汉化文件',
+      defaultPath: join(app.getPath('downloads'), `月月月汉化-${safeName}-${stamp}.zip`),
+      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }]
+    }
+    const picked = mainWindow
+      ? await dialog.showSaveDialog(mainWindow, options)
+      : await dialog.showSaveDialog(options)
+    if (picked.canceled || !picked.filePath) return null
+    const destination = picked.filePath.toLowerCase().endsWith('.zip')
+      ? picked.filePath
+      : `${picked.filePath}.zip`
+    const result = await exportTranslationArchive(instanceId, paths, destination)
+    scheduleAppMemoryTrim()
+    return result
   })
 
   ipcMain.handle('translation:enable-pack', async (_event, rawId: unknown) => {
@@ -1563,9 +1603,11 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
   ipcMain.handle('workshop:kubejs-index-build', async (event, rawId: unknown) => {
     const instanceId = requireInstanceId(rawId)
     const sender = event.sender
-    return buildKubeJsIndex(instanceId, (progress) => {
+    const result = await buildKubeJsIndex(instanceId, (progress) => {
       if (!sender.isDestroyed()) sender.send('workshop:kubejs-index-progress', progress)
     })
+    scheduleAppMemoryTrim()
+    return result
   })
 
   ipcMain.handle(
@@ -3542,7 +3584,9 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
   )
 
   ipcMain.handle('diagnostics:run', async (_event, rawId: unknown) => {
-    return runDiagnostics(requireInstanceId(rawId))
+    const result = await runDiagnostics(requireInstanceId(rawId))
+    scheduleAppMemoryTrim()
+    return result
   })
   ipcMain.handle('diagnostics:mark-known-good', async (_event, rawId: unknown) => {
     return markKnownGood(requireInstanceId(rawId))

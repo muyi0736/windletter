@@ -30,6 +30,12 @@ export interface TranslationSessionState {
   model: string
   sentBytes: number
   cached: number
+  cacheHits: number
+  glossaryHits: number
+  promptTokens: number
+  completionTokens: number
+  totalTokens: number
+  usageReported: boolean
   etaMs: number
   error: string
   totalChars: number
@@ -55,6 +61,12 @@ const initial: TranslationSessionState = {
   model: '',
   sentBytes: 0,
   cached: 0,
+  cacheHits: 0,
+  glossaryHits: 0,
+  promptTokens: 0,
+  completionTokens: 0,
+  totalTokens: 0,
+  usageReported: false,
   etaMs: 0,
   error: '',
   totalChars: 0,
@@ -63,7 +75,7 @@ const initial: TranslationSessionState = {
   activeBatches: [],
   batchTotal: 0,
   batchDone: 0,
-  concurrency: 4
+  concurrency: 8
 }
 
 let snapshot: TranslationSessionState = initial
@@ -183,6 +195,12 @@ async function run(
       phase: 'review',
       progress: { done: 0, total: 0 },
       cached: 0,
+      cacheHits: 0,
+      glossaryHits: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      usageReported: false,
       etaMs: 0,
       error: ''
     })
@@ -203,6 +221,12 @@ async function run(
       phase: 'review',
       progress: { done: 0, total: 0 },
       cached: 0,
+      cacheHits: 0,
+      glossaryHits: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      usageReported: false,
       etaMs: 0,
       error: ''
     })
@@ -223,6 +247,12 @@ async function run(
     model: '',
     sentBytes: 0,
     cached: 0,
+    cacheHits: 0,
+    glossaryHits: 0,
+    promptTokens: 0,
+    completionTokens: 0,
+    totalTokens: 0,
+    usageReported: false,
     etaMs: 0,
     error: '',
     totalChars: pending.reduce((sum, segment) => sum + segment.source.length, 0),
@@ -231,7 +261,7 @@ async function run(
     activeBatches: [],
     batchTotal: 0,
     batchDone: 0,
-    concurrency: 4
+    concurrency: 8
   })
 
   const translations = existingTranslations
@@ -243,6 +273,12 @@ async function run(
   let done = 0
   let doneChars = 0
   let cached = 0
+  let cacheHits = 0
+  let glossaryHits = 0
+  let promptTokens = 0
+  let completionTokens = 0
+  let totalTokens = 0
+  let usageReported = false
   let etaMs = 0
   let bytes = 0
   let model = ''
@@ -256,10 +292,16 @@ async function run(
     doneChars,
     startedAt,
     failureReasons: { ...failureReasons },
+    cacheHits,
+    glossaryHits,
+    promptTokens,
+    completionTokens,
+    totalTokens,
+    usageReported,
     activeBatches: [...activeBatchMap.values()],
     batchTotal,
     batchDone,
-    concurrency: 4
+    concurrency: 8
   })
   const cacheModel = scan.aiModel || 'default'
   const refreshEta = (): void => {
@@ -293,6 +335,7 @@ async function run(
       done += 1
       doneChars += segment.source.length
       cached += 1
+      glossaryHits += 1
     } else {
       remaining.push(segment)
     }
@@ -328,6 +371,7 @@ async function run(
         doneChars += segment.source.length
       }
       cached += list.length
+      cacheHits += list.length
       groups.delete(text)
     }
     refreshEta()
@@ -346,10 +390,10 @@ async function run(
     // Retrying means the previous attempt was too hard for the model; send
     // smaller chunks so it is not forced into another split cascade.
     const batches = chunkItems(reps, retryOnly ? 8 : 24, retryOnly ? 2400 : 5200)
-    // 4 路并发：每个批次自身已经去重，互不重叠；上游限流时首个错误会让队列停下。
-    const concurrency = Math.min(4, batches.length)
+    // 8 路并发：每个批次自身已经去重，互不重叠；上游限流时首个错误会让队列停下。
+    const concurrency = Math.min(8, batches.length)
     batchTotal = batches.length
-    set({ batchTotal, concurrency: 4 })
+    set({ batchTotal, concurrency: 8 })
     const emit = (force = false): void => {
       if (!force && Date.now() - lastEmit < 160) return
       lastEmit = Date.now()
@@ -437,6 +481,12 @@ async function run(
           }
           warnings.push(...result.warnings)
           bytes += result.sentBytes
+          if (result.usage) {
+            promptTokens += result.usage.promptTokens
+            completionTokens += result.usage.completionTokens
+            totalTokens += result.usage.totalTokens
+            usageReported = true
+          }
           if (result.model) model = result.model
           consecutiveErrors = 0
         } catch (cause) {

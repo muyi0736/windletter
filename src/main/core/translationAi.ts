@@ -4,7 +4,8 @@ import type {
   TranslationBatchItem,
   TranslationBatchRequest,
   TranslationBatchResult,
-  TranslationGlossaryEntry
+  TranslationGlossaryEntry,
+  TranslationTokenUsage
 } from '../../shared/types'
 import { getAiRuntimeConfig } from './ai'
 import { getInstance } from './instances'
@@ -26,10 +27,19 @@ function stripCodeFence(value: string): string {
 
 class RetryableBatchError extends Error {}
 
-function parseItems(raw: string): { items: { id: string; text: string }[]; model: string | null } {
+function parseItems(raw: string): {
+  items: { id: string; text: string }[]
+  model: string | null
+  usage: TranslationTokenUsage | null
+} {
   const parsed = JSON.parse(raw) as {
     choices?: { message?: { content?: string }; finish_reason?: string }[]
     model?: string
+    usage?: {
+      prompt_tokens?: number
+      completion_tokens?: number
+      total_tokens?: number
+    }
   }
   const choice = parsed.choices?.[0]
   const content = choice?.message?.content ?? ''
@@ -64,7 +74,21 @@ function parseItems(raw: string): { items: { id: string; text: string }[]; model
     if (typeof value.id !== 'string' || typeof value.text !== 'string') continue
     items.push({ id: value.id.slice(0, 160), text: value.text })
   }
-  return { items, model: parsed.model ?? null }
+  const promptTokens = Number.isFinite(parsed.usage?.prompt_tokens)
+    ? Math.max(0, Math.floor(Number(parsed.usage?.prompt_tokens)))
+    : 0
+  const completionTokens = Number.isFinite(parsed.usage?.completion_tokens)
+    ? Math.max(0, Math.floor(Number(parsed.usage?.completion_tokens)))
+    : 0
+  const declaredTotal = Number.isFinite(parsed.usage?.total_tokens)
+    ? Math.max(0, Math.floor(Number(parsed.usage?.total_tokens)))
+    : 0
+  const totalTokens = declaredTotal || promptTokens + completionTokens
+  const usage =
+    promptTokens || completionTokens || totalTokens
+      ? { promptTokens, completionTokens, totalTokens }
+      : null
+  return { items, model: parsed.model ?? null, usage }
 }
 
 function sanitizeItems(raw: unknown): TranslationBatchItem[] {
@@ -175,14 +199,19 @@ async function requestTranslations(
   mode: AiThinkingMode,
   system: string,
   payload: string
-): Promise<{ items: { id: string; text: string }[]; model: string | null; sentBytes: number }> {
+): Promise<{
+  items: { id: string; text: string }[]
+  model: string | null
+  usage: TranslationTokenUsage | null
+  sentBytes: number
+}> {
   const body: Record<string, unknown> = {
     model,
     messages: [
       { role: 'system', content: system },
       { role: 'user', content: payload }
     ],
-    temperature: 0.1,
+    temperature: 0.2,
     max_tokens: 4096,
     stream: false
   }
@@ -198,6 +227,7 @@ async function requestTranslations(
   return {
     items: parsed.items,
     model: parsed.model,
+    usage: parsed.usage,
     sentBytes: Buffer.byteLength(payload, 'utf8')
   }
 }
@@ -218,12 +248,26 @@ export async function translateBatch(
     ? config.baseUrl
     : `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`
   const translationModel = config.translationModel || config.model
-  const system = `你是 Minecraft 整合包本地化译者。把用户给出的 items 中的 text 翻译成简体中文。
-规则：
-1. 只翻译自然语言；保持原意、语气和标点，不扩写、不解释、不合并条目。
-2. 严格保留：占位符（%s、%1$s、{0}、\${...}）、颜色代码（§a、&a）、换行/制表转义、URL、文件路径、命令、物品/方块/配方 ID、数字、英文缩写（AE2、RF、FE 等）。
-3. 优先使用术语表；未覆盖的专有名词保留英文或使用社区常用译名。
-4. 任务书文本可以自然流畅；配置注释保持简短。
+  const system = `你是 Minecraft Java 版整合包的简体中文本地化编辑，不是逐词翻译器。目标是“信、达、雅”：先准确理解原文，再用中文玩家自然会说、整合包作者会写的方式表达。
+
+核心规则：
+1. 以整句/整条为单位理解，不按英文词序硬译。可以调整语序、省略重复主语、拆分或合并从句，但不能增删信息、改变条件或机制。
+2. 去翻译腔：少用“进行 / 使得 / 对于……来说 / 在……方面 / 通过……来 / 以便 / 从而 / 有着 / 是……的 / 能够被”；避免滥用“一个、这个、它的”。任务描述里的 “you” 通常直接省略。
+3. 按文本类型处理（items 里的 kind/field 只用于判断类型）：
+   - 任务标题：2–8 个汉字优先，名词短语为主；不要写成“……的任务”或“进行……”。
+   - 任务描述：像中文任务书，短句、自然叙述，保留原文语气和信息；不要保留英文从句骨架。
+   - UI / 物品名 / 提示：短，能直接放进按钮或一行提示。
+   - 配置注释：简洁，技术词保留，不扩写。
+4. 术语：优先使用给出的术语表；Minecraft 社区已有通用译名时用通用译名；没有通用译名的专有名词保留英文，不要硬造新译名。
+5. 严格保留：占位符（%s、%1$s、{0}、\${...}）、颜色代码（§a、&a）、换行/制表转义、URL、文件路径、命令、物品/方块/配方 ID、数字、英文缩写（AE2、RF、FE 等）。
+6. 不解释、不扩写、不合并条目；每条译文只对应原 id，不要输出额外字段。
+
+只学下面示例的语气，不要照抄内容：
+- "Right-click to place" → "右键放置"（不要“右键点击以放置”）
+- "This item can be used to store energy" → "可用于储存能量"（不要“这个物品可以被用来储存能量”）
+- "A powerful tool that allows you to..." → "一件强大的工具，可以……"（不要“一个强大的工具，它允许你……”）
+- "Welcome to the world of Create" → "欢迎来到机械动力的世界"（术语表要求保留时除外）
+
 只返回一个 JSON 对象：{"items":[{"id":"原 id","text":"译文"}]}。不要返回 Markdown、解释或额外字段。`
   const context = {
     instance: instance.name,
@@ -236,6 +280,8 @@ export async function translateBatch(
   const failures = new Map<string, string>()
   let sentBytes = 0
   let model: string | null = null
+  const usage: TranslationTokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 }
+  let usageReported = false
 
   const reject = (item: TranslationBatchItem, reason: string): void => {
     failures.set(item.id, reason)
@@ -274,6 +320,12 @@ export async function translateBatch(
     }
     sentBytes += result.sentBytes
     model = result.model ?? model
+    if (result.usage) {
+      usage.promptTokens += result.usage.promptTokens
+      usage.completionTokens += result.usage.completionTokens
+      usage.totalTokens += result.usage.totalTokens
+      usageReported = true
+    }
     const byId = new Map(result.items.map((item) => [item.id, item.text]))
     for (const item of batch) {
       const raw = byId.get(item.id)
@@ -313,6 +365,7 @@ export async function translateBatch(
     items: [...accepted].map(([id, text]) => ({ id, text })),
     warnings: [...new Set(warnings)].slice(0, 20),
     failures: failureList,
+    usage: usageReported ? usage : undefined,
     model,
     sentBytes
   }

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   BookOpen,
   Check,
+  Download,
   FileJson,
   FileText,
   Languages,
@@ -120,6 +121,7 @@ export function TranslationModal({
   const [startConfirm, setStartConfirm] = useState(false)
   const [applyConfirm, setApplyConfirm] = useState(false)
   const [applying, setApplying] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [applyResult, setApplyResult] = useState<TranslationApplyResult | null>(null)
 
   const instanceId = instance?.id ?? ''
@@ -505,6 +507,30 @@ export function TranslationModal({
     }
   }
 
+  const exportArchive = async (): Promise<void> => {
+    if (!applyResult || exporting || !instanceId) return
+    const paths = [...new Set(applyResult.written.map((item) => item.path).filter(Boolean))]
+    if (paths.length === 0) {
+      toast('info', '没有可导出的文件')
+      return
+    }
+    setExporting(true)
+    try {
+      const result = await window.ccl.translation.exportArchive({ instanceId, paths })
+      if (result) {
+        toast(
+          'success',
+          '汉化文件已导出',
+          `${result.files} 个文件${result.skipped > 0 ? `，跳过 ${result.skipped} 个` : ''} · ${result.path}`
+        )
+      }
+    } catch (cause) {
+      toast('error', '导出失败', cleanError(cause))
+    } finally {
+      setExporting(false)
+    }
+  }
+
   const close = () => {
     if (applying) return
     if (busy) {
@@ -771,6 +797,19 @@ export function TranslationModal({
                   已写入 {applyResult.written.length} 个文件
                   {applyResult.skipped.length > 0 ? `，跳过 ${applyResult.skipped.length} 个` : ''}
                 </strong>
+                <span>
+                  本次 Token：
+                  {session.usageReported
+                    ? `${session.totalTokens.toLocaleString('zh-CN')}（入 ${session.promptTokens.toLocaleString(
+                        'zh-CN'
+                      )} / 出 ${session.completionTokens.toLocaleString('zh-CN')}）`
+                    : '服务商未返回'}{' '}
+                  · 缓存命中{' '}
+                  {session.progress.total > 0
+                    ? Math.round((session.cacheHits / session.progress.total) * 100)
+                    : 0}
+                  %（{session.cacheHits} 条）· 术语命中 {session.glossaryHits} 条
+                </span>
                 {applyResult.written.slice(0, 6).map((item) => (
                   <span key={item.path}>
                     {item.path} · {item.segments} 条{item.backup ? ` · 备份 ${item.backup}` : ''}
@@ -794,6 +833,15 @@ export function TranslationModal({
                       加入资源包列表
                     </button>
                   )}
+                <button
+                  type="button"
+                  className="button button--ghost button--sm"
+                  disabled={exporting || applyResult.written.length === 0}
+                  onClick={() => void exportArchive()}
+                >
+                  {exporting ? <Spinner size={11} /> : <Download size={11} />}
+                  导出汉化文件
+                </button>
               </div>
             </div>
           )}

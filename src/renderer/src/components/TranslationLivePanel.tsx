@@ -171,9 +171,26 @@ export function TranslationLivePanel({ session }: { session: TranslationSessionS
                 {session.batchDone} / {session.batchTotal} 批 · 并发 {session.concurrency}
               </b>
             </div>
+            <div title="持久缓存命中 / 本次总条目；术语命中另计">
+              <span>缓存命中率</span>
+              <b>
+                {total > 0 ? Math.round((session.cacheHits / total) * 100) : 0}% ·{' '}
+                {session.cacheHits.toLocaleString('zh-CN')} 条
+              </b>
+            </div>
             <div>
-              <span>术语/缓存命中</span>
-              <b>{session.cached.toLocaleString('zh-CN')} 条</b>
+              <span>术语命中</span>
+              <b>{session.glossaryHits.toLocaleString('zh-CN')} 条</b>
+            </div>
+            <div title="由服务商返回的 usage；缓存/术语命中不消耗 token">
+              <span>Token（入 / 出）</span>
+              <b>
+                {session.usageReported
+                  ? `${session.totalTokens.toLocaleString('zh-CN')}（${session.promptTokens.toLocaleString(
+                      'zh-CN'
+                    )} / ${session.completionTokens.toLocaleString('zh-CN')}）`
+                  : '服务商未返回'}
+              </b>
             </div>
             <div>
               <span>{session.busy ? '已用时间' : '模型'}</span>

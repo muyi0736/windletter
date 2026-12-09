@@ -144,6 +144,7 @@ const api: LauncherApi = {
     cachePut: (request) => ipcRenderer.invoke('translation:cache-put', request),
     preview: (request) => ipcRenderer.invoke('translation:preview', request),
     apply: (request) => ipcRenderer.invoke('translation:apply', request),
+    exportArchive: (request) => ipcRenderer.invoke('translation:export-archive', request),
     enablePack: (instanceId) => ipcRenderer.invoke('translation:enable-pack', instanceId)
   },
   workshop: {

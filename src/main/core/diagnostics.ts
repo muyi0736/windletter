@@ -672,6 +672,17 @@ async function checkGameFiles(
   }
 }
 
+interface ModMetadataCacheEntry {
+  mtime: number
+  size: number
+  loader: InstanceLoader
+  metadata: Omit<ScannedMod, 'file' | 'enabled'> | null
+  providedIds: string[]
+}
+
+const MOD_INFO_CACHE = new Map<string, ModMetadataCacheEntry>()
+const MOD_INFO_CACHE_LIMIT = 3000
+
 async function scanMods(gameDir: string, loader: InstanceLoader): Promise<ModScan> {
   const dir = join(gameDir, 'mods')
   let entries: string[]
@@ -697,6 +708,17 @@ async function scanMods(gameDir: string, loader: InstanceLoader): Promise<ModSca
       continue
     }
     if (!stat.isFile()) continue
+    const cached = MOD_INFO_CACHE.get(filePath)
+    if (
+      cached &&
+      cached.mtime === stat.mtimeMs &&
+      cached.size === stat.size &&
+      cached.loader === loader
+    ) {
+      if (cached.metadata) mods.push({ ...cached.metadata, file: entry, enabled })
+      for (const providedId of cached.providedIds) providedIds.add(providedId)
+      continue
+    }
 
     let zip: AdmZip
     try {
@@ -723,13 +745,26 @@ async function scanMods(gameDir: string, loader: InstanceLoader): Promise<ModSca
     }
     // 嵌套 jar 枚举可能因重复条目失败，但顶层元数据已经读到了：
     // 不能因为附属扫描失败就把这个模组本身丢掉，否则会误报它“缺失”。
+    const jarProvided: string[] = []
     try {
       for (const providedId of [...readProvidedIds(zip), ...readNestedIds(zip, loader)]) {
         providedIds.add(providedId)
+        jarProvided.push(providedId)
       }
     } catch {
       /* nested ids are best-effort */
     }
+    if (MOD_INFO_CACHE.size >= MOD_INFO_CACHE_LIMIT) {
+      const oldest = MOD_INFO_CACHE.keys().next().value
+      if (oldest) MOD_INFO_CACHE.delete(oldest)
+    }
+    MOD_INFO_CACHE.set(filePath, {
+      mtime: stat.mtimeMs,
+      size: stat.size,
+      loader,
+      metadata,
+      providedIds: jarProvided
+    })
     if (!metadata) continue
     mods.push({ ...metadata, file: entry, enabled })
   }
