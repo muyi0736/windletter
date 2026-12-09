@@ -4,6 +4,14 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   main: {
+    build: {
+      rollupOptions: {
+        input: {
+          index: resolve('src/main/index.ts'),
+          modScanWorker: resolve('src/main/workers/modScanWorker.ts')
+        }
+      }
+    },
     // 共享 CurseForge key 只在构建时注入，不进入公开源码。
     // 发布构建由 GitHub Actions 的 CURSEFORGE_API_KEY Secret 提供。
     define: {
