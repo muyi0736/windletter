@@ -43,7 +43,7 @@ const SEALED_TOKEN_PREFIX = 'enc:v1:'
 function sealToken(value: string): string {
   if (!value) return ''
   try {
-    if (!safeStorage.isEncryptionAvailable()) return value
+    if (typeof safeStorage?.isEncryptionAvailable !== 'function' || !safeStorage.isEncryptionAvailable()) return value
     return `${SEALED_TOKEN_PREFIX}${safeStorage.encryptString(value).toString('base64')}`
   } catch {
     return value
@@ -54,7 +54,7 @@ function openToken(value: string): string {
   if (!value) return ''
   if (!value.startsWith(SEALED_TOKEN_PREFIX)) return value
   try {
-    if (!safeStorage.isEncryptionAvailable()) return ''
+    if (typeof safeStorage?.isEncryptionAvailable !== 'function' || !safeStorage.isEncryptionAvailable()) return ''
     return safeStorage.decryptString(
       Buffer.from(value.slice(SEALED_TOKEN_PREFIX.length), 'base64')
     )
@@ -64,6 +64,8 @@ function openToken(value: string): string {
 }
 
 export function getConfigDir(): string {
+  const override = process.env.WINDLETTER_CONFIG_DIR?.trim()
+  if (override) return override
   return app.getPath('userData')
 }
 
@@ -80,7 +82,10 @@ export function getCacheDir(): string {
 }
 
 export function getDefaultGameDir(): string {
-  if (!app.isPackaged) return join(app.getPath('appData'), '.minecraft')
+  const override = process.env.WINDLETTER_GAME_DIR?.trim()
+  if (override) return override
+  const packaged = typeof app?.isPackaged === 'boolean' ? app.isPackaged : true
+  if (!packaged) return join(app.getPath('appData'), '.minecraft')
   return join(getConfigDir(), 'minecraft')
 }
 
@@ -369,6 +374,7 @@ function requireData(): ConfigData {
 
 async function persist(): Promise<void> {
   if (!data) return
+  if (process.env.WINDLETTER_NO_CONFIG_WRITE === '1') return
   // 构建注入的共享 key 不落盘成明文；用户自填 key 仍保留在本地配置。
   const snapshot = {
     ...data,

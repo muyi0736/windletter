@@ -2418,6 +2418,7 @@ export interface LauncherApi {
     kubejsHistoryClean: (instanceId: string, keep?: number) => Promise<KubeJsHistoryCleanupResult>
     kubejsIndexStatus: (instanceId: string) => Promise<KubeJsIndexStatus>
     kubejsIndexBuild: (instanceId: string) => Promise<KubeJsIndexStatus>
+    kubejsIndexRelease: (instanceId: string) => Promise<void>
     kubejsIndexCancel: () => Promise<boolean>
     kubejsIndexSearch: (request: KubeJsIndexSearchRequest) => Promise<KubeJsIndexSearchResult>
     kubejsRecipeDetail: (

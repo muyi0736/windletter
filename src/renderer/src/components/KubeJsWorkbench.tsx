@@ -236,6 +236,10 @@ export function KubeJsWorkbench({
   onFileCountChange: (count: number) => void
 }) {
   const toast = useLauncher((state) => state.toast)
+  useEffect(() => {
+    if (active) return
+    void window.ccl.workshop.kubejsIndexRelease(instance?.id ?? '').catch(() => undefined)
+  }, [active, instance?.id])
   const [files, setFiles] = useState<KubeJsFileView[]>([])
   const [tabs, setTabs] = useState<WorkbenchTab[]>([])
   const [activePath, setActivePath] = useState('')

@@ -8,7 +8,8 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve('src/main/index.ts'),
-          modScanWorker: resolve('src/main/workers/modScanWorker.ts')
+          modScanWorker: resolve('src/main/workers/modScanWorker.ts'),
+          kubeJsIndexWorker: resolve('src/main/workers/kubeJsIndexWorker.ts')
         }
       }
     },

@@ -175,6 +175,7 @@ const api: LauncherApi = {
     kubejsIndexBuild: (instanceId) =>
       ipcRenderer.invoke('workshop:kubejs-index-build', instanceId),
     kubejsIndexCancel: () => ipcRenderer.invoke('workshop:kubejs-index-cancel'),
+    kubejsIndexRelease: (instanceId) => ipcRenderer.invoke('workshop:kubejs-index-release', instanceId),
     kubejsIndexSearch: (request) =>
       ipcRenderer.invoke('workshop:kubejs-index-search', request),
     kubejsRecipeDetail: (instanceId, recipeId) =>

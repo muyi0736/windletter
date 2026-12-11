@@ -54,6 +54,8 @@ export interface InstallCurseForgeOptions {
 }
 
 export interface PrepareCurseForgeOptions {
+  /** 已下载/用户选择的本地 CurseForge zip；提供时跳过项目下载。 */
+  localArchivePath?: string
   projectId: string
   fileId: string
   title: string
@@ -119,17 +121,26 @@ export async function prepareCurseForgePackArchive(
 
   const tempDir = join(getConfigDir(), 'cache', 'curseforge-packs')
   await fs.mkdir(tempDir, { recursive: true })
-  const archivePath = join(tempDir, `${options.projectId}-${options.fileId}.zip`)
+  const localArchive = options.localArchivePath?.trim()
+  const archivePath = localArchive || join(tempDir, `${options.projectId}-${options.fileId}.zip`)
   const convertedPath = join(
     tempDir,
-    `${options.projectId}-${options.fileId}-${Date.now()}.mrpack`
+    `${localArchive ? 'local' : `${options.projectId}-${options.fileId}`}-${Date.now()}.mrpack`
   )
+  let versionNumber = ''
+  let fileDate: string | null = null
   const cleanup = async (): Promise<void> => {
-    await fs.rm(archivePath, { force: true }).catch(() => undefined)
+    if (!localArchive) await fs.rm(archivePath, { force: true }).catch(() => undefined)
     await fs.rm(convertedPath, { force: true }).catch(() => undefined)
   }
 
   try {
+    if (localArchive) {
+      const stat = await fs.stat(archivePath)
+      fileDate = stat.mtime.toISOString()
+      versionNumber = ''
+      report('使用本地 CurseForge 压缩包', 42)
+    } else {
     const infoStartedAt = Date.now()
     report('读取 CurseForge 文件信息', 1)
     const archive = await getCurseForgeFileInfo(options.projectId, options.fileId, settings)
@@ -213,6 +224,7 @@ export async function prepareCurseForgePackArchive(
       attempts: archiveSource === 'multi' ? 2 : 1
     })
     downloadLog?.stage('下载主压缩包', archiveMs, archiveHost)
+    }
 
     if (signal.aborted) throw new CancellationError()
     const parseStartedAt = Date.now()
@@ -226,6 +238,14 @@ export async function prepareCurseForgePackArchive(
     } catch {
       throw new Error('CurseForge 整合包清单已损坏')
     }
+    const cleanroom = zip.getEntries().some((entry) => {
+      const name = entry.entryName.replace(/\\/g, '/').toLowerCase()
+      return name.startsWith('overrides/cleanroom/') || name === 'overrides/config/cleanroom_relauncher.cfg'
+    })
+    if (cleanroom) {
+      throw new Error('这个 CurseForge 整合包使用 Cleanroom 加载器（overrides/cleanroom），月月月目前不支持 Cleanroom，无法直接安装或启动')
+    }
+    versionNumber = (manifest.version ?? versionNumber ?? '').slice(0, 120)
     const gameVersion = manifest.minecraft?.version ?? ''
     if (!/^[A-Za-z0-9._+\-]{1,64}$/.test(gameVersion)) {
       throw new Error('CurseForge 清单没有声明有效的 Minecraft 版本')
@@ -458,9 +478,9 @@ export async function prepareCurseForgePackArchive(
       gameVersion,
       loader: loaderInfo.loader,
       loaderVersion: loaderInfo.loaderVersion,
-      versionNumber: (manifest.version ?? archive.versionNumber ?? '').slice(0, 120),
+      versionNumber: (manifest.version ?? versionNumber ?? '').slice(0, 120),
       versionName: (manifest.name ?? options.title).slice(0, 160),
-      fileDate: archive.fileDate,
+      fileDate,
       cleanup
     }
   } catch (error) {
@@ -729,5 +749,66 @@ export async function downloadCurseForgeServerPack(
     filename,
     size,
     sha1: source.sha1
+  }
+}
+
+export async function isCurseForgeArchive(path: string): Promise<boolean> {
+  try {
+    const zip = new AdmZip(path)
+    if (!zip.getEntry('manifest.json')) return false
+    return !zip.getEntry('modrinth.index.json')
+  } catch {
+    return false
+  }
+}
+
+export interface InstallLocalCurseForgeOptions {
+  archivePath: string
+  title: string
+  settings: LauncherSettings
+  signal: AbortSignal
+  onProgress: TaskProgress
+  manualFiles?: string[]
+}
+
+export async function installLocalCurseForgeModpack(
+  options: InstallLocalCurseForgeOptions
+): Promise<ImportModpackResult> {
+  const prepared = await prepareCurseForgePackArchive({
+    localArchivePath: options.archivePath,
+    projectId: 'local',
+    fileId: String(Date.now()),
+    title: options.title,
+    summary: '本地 CurseForge 整合包',
+    manualFiles: options.manualFiles,
+    settings: options.settings,
+    signal: options.signal,
+    onProgress: (info) =>
+      options.onProgress({
+        ...info,
+        percent: info.percent * 0.2
+      })
+  })
+  try {
+    return await importModpack({
+      archivePath: prepared.convertedPath,
+      displayName: prepared.manifest.name || options.title,
+      summary: '本地 CurseForge 整合包',
+      source: 'local',
+      projectId: null,
+      gameDir: options.settings.gameDir,
+      settings: options.settings,
+      downloadSource: options.settings.source,
+      concurrency: options.settings.downloadConcurrency,
+      signal: options.signal,
+      onProgress: (info) =>
+        options.onProgress({
+          ...info,
+          stage: `安装 · ${info.stage}`,
+          percent: 20 + info.percent * 0.8
+        })
+    })
+  } finally {
+    await prepared.cleanup()
   }
 }

@@ -1424,6 +1424,15 @@ export function cancelKubeJsIndexBuild(): boolean {
  * 给静态预检用的只读 ID 集合。仅在当前实例索引已加载时可用，
  * 不会为了检查脚本而触发 10 秒级的重建。
  */
+export function releaseKubeJsIndex(instanceId?: string): void {
+  if (instanceId && currentIndex?.instanceId !== instanceId) return
+  currentIndex = null
+  lookupCache = null
+  vanillaZhCache = null
+  iconZipCache.clear()
+  iconDataCache.clear()
+}
+
 export function getKubeJsIndexLookup(instanceId: string): KubeJsIndexLookup | null {
   if (!currentIndex || currentIndex.instanceId !== instanceId) return null
   if (lookupCache?.index === currentIndex) return lookupCache.lookup

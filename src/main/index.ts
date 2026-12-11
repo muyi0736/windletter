@@ -107,10 +107,13 @@ import {
 } from './core/curseforge'
 import {
   downloadCurseForgeServerPack,
-  installCurseForgeModpack
+  installCurseForgeModpack,
+  installLocalCurseForgeModpack,
+  isCurseForgeArchive
 } from './core/curseforgePack'
 import { getAiConfigView, listAiModels, updateAiConfig } from './core/ai'
 import { scanLanRooms } from './core/lan'
+import { buildKubeJsIndexIsolated, cancelKubeJsIndexIsolated } from './core/kubeJsIndexService'
 import {
   diagnoseMultiplayer,
   getMultiplayerConfig,
@@ -158,11 +161,10 @@ import {
 } from './core/packWorkshop'
 import { explainKubeJsScript } from './core/kubeJsExplain'
 import {
-  buildKubeJsIndex,
-  cancelKubeJsIndexBuild,
   getKubeJsIndexStatus,
   getKubeJsItemIcons,
   getKubeJsRecipeDetail,
+  releaseKubeJsIndex,
   searchKubeJsIndex
 } from './core/kubeJsIndex'
 import { lintKubeJsFile, lintKubeJsProject } from './core/kubeJsDiagnostics'
@@ -1603,9 +1605,10 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
   ipcMain.handle('workshop:kubejs-index-build', async (event, rawId: unknown) => {
     const instanceId = requireInstanceId(rawId)
     const sender = event.sender
-    const result = await buildKubeJsIndex(instanceId, (progress) => {
+    const result = await buildKubeJsIndexIsolated(instanceId, (progress) => {
       if (!sender.isDestroyed()) sender.send('workshop:kubejs-index-progress', progress)
     })
+    await getKubeJsIndexStatus(instanceId)
     scheduleAppMemoryTrim()
     return result
   })
@@ -1621,7 +1624,10 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
     }
   )
 
-  ipcMain.handle('workshop:kubejs-index-cancel', () => cancelKubeJsIndexBuild())
+  ipcMain.handle('workshop:kubejs-index-cancel', () => cancelKubeJsIndexIsolated())
+  ipcMain.handle('workshop:kubejs-index-release', (_event, rawId: unknown) => {
+    releaseKubeJsIndex(requireInstanceId(rawId))
+  })
 
   ipcMain.handle(
     'workshop:kubejs-recipe-detail',
@@ -2590,17 +2596,25 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
           })
           const result =
             request.kind === 'archive'
-              ? await importModpack({
-                  archivePath: request.path,
-                  displayName: label,
-                  source: 'local',
-                  gameDir: settings.gameDir,
-                  settings,
-                  downloadSource: settings.source,
-                  concurrency: settings.downloadConcurrency,
-                  signal,
-                  onProgress: scaledProgress
-                })
+              ? (await isCurseForgeArchive(request.path))
+                ? await installLocalCurseForgeModpack({
+                    archivePath: request.path,
+                    title: label,
+                    settings,
+                    signal,
+                    onProgress: scaledProgress
+                  })
+                : await importModpack({
+                    archivePath: request.path,
+                    displayName: label,
+                    source: 'local',
+                    gameDir: settings.gameDir,
+                    settings,
+                    downloadSource: settings.source,
+                    concurrency: settings.downloadConcurrency,
+                    signal,
+                    onProgress: scaledProgress
+                  })
               : await importInstalledPack({
                   path: request.path,
                   settings,
