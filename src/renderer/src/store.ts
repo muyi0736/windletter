@@ -89,6 +89,7 @@ const pendingLaunchTasks = new Set<string>()
 let serversRefreshing = false
 let stopRequested = false
 let presetCheckSeq = 0
+let manifestSequence = 0
 const pendingCfRequests = new Map<string, CurseForgeInstallRequest>()
 
 function javaRequirement(message: string): number | null {
@@ -510,15 +511,20 @@ export const useLauncher = create<LauncherStore>()((set, get) => ({
   },
 
   loadManifest: async (force = false) => {
-    if (get().manifestLoading) return
     if (!force && get().manifest) return
     const settings = get().settings
     if (!settings) return
+    // 切源时刷新不能被“正在进行”直接丢弃，否则界面会长期停在旧源的版本列表上。
+    // 用序号做最后一次写入者获胜，较早发出但较晚返回的响应不会覆盖新源的数据。
+    const sequence = ++manifestSequence
+    const source = settings.source
     set({ manifestLoading: true, manifestError: null })
     try {
-      const manifest = await window.ccl.versions.manifest(settings.source)
+      const manifest = await window.ccl.versions.manifest(source)
+      if (sequence !== manifestSequence) return
       set({ manifest, manifestLoading: false })
     } catch (error) {
+      if (sequence !== manifestSequence) return
       set({ manifestLoading: false, manifestError: cleanError(error) })
     }
   },

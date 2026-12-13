@@ -55,6 +55,22 @@ export function AccountModal() {
     openRef.current = open
   }, [open])
 
+  // 弹窗被卸载（切页面/退出）时必须停掉轮询并向主进程取消登录会话，
+  // 否则定时器会继续打设备码接口，主进程里的会话也会一直挂着直到超时。
+  useEffect(
+    () => () => {
+      if (pollTimer.current) {
+        window.clearTimeout(pollTimer.current)
+        pollTimer.current = null
+      }
+      if (sessionRef.current) {
+        void window.ccl.auth.cancelMicrosoft(sessionRef.current)
+        sessionRef.current = null
+      }
+    },
+    []
+  )
+
   useEffect(() => {
     if (open) return
     if (pollTimer.current) {

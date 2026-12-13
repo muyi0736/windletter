@@ -488,12 +488,19 @@ export function KubeJsWorkbench({
     )
   }
 
-  const applyFile = (file: KubeJsFileContent, activate = true) => {
+  // keepEdits：保存回包时若标签在等待期间又被改过，不能整条覆盖，否则会丢掉未保存的输入。
+  const applyFile = (file: KubeJsFileContent, activate = true, keepEdits = false) => {
     setTabs((current) => {
       const index = current.findIndex((tab) => tab.path === file.path)
       if (index < 0) return [...current, toTab(file)]
       const next = [...current]
-      next[index] = toTab(file)
+      const incoming = toTab(file)
+      const existing = current[index]
+      if (keepEdits && existing.content !== existing.original && existing.content !== incoming.content) {
+        next[index] = { ...incoming, content: existing.content }
+      } else {
+        next[index] = incoming
+      }
       return next
     })
     if (activate) setActivePath(file.path)
@@ -628,7 +635,7 @@ export function KubeJsWorkbench({
         setConflict({ path: tab.path, reason: result.reason, modified: result.conflictModified })
         return false
       }
-      applyFile(result.file, tab.path === activePath)
+      applyFile(result.file, tab.path === activePath, true)
       setSavedAt(nowTime())
       toast('success', 'KubeJS 已保存', result.file.path)
       await refreshFiles()

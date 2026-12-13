@@ -107,7 +107,9 @@ async function persist(): Promise<void> {
     servers: servers ?? []
   }
   const next = JSON.stringify(snapshot, null, 2)
-  saveQueue = saveQueue.then(async () => {
+  // 单次写入失败只影响这一次：先吃掉上一次的 rejection，否则队列永久停在 rejected，
+  // 之后所有 persist() 都被跳过，服务器列表改动静默丢失。
+  saveQueue = saveQueue.catch(() => undefined).then(async () => {
     await fs.mkdir(getConfigDir(), { recursive: true })
     const path = filePath()
     const tmp = `${path}.tmp`

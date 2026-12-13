@@ -55,14 +55,22 @@ function launchStatusView(status: string): { label: string; tone: BadgeTone } {
   }
 }
 
-function readFilter(): ConsoleFilter {
-  const value = localStorage.getItem('ccl-console-filter')
-  return value === 'warn' || value === 'error' ? value : 'all'
+function readConsoleFilter(): ConsoleFilter {
+  try {
+    const value = localStorage.getItem('ccl-console-filter')
+    return value === 'warn' || value === 'error' ? value : 'all'
+  } catch {
+    return 'all'
+  }
 }
 
-function readToggle(key: string, fallback: boolean): boolean {
-  const value = localStorage.getItem(key)
-  return value === null ? fallback : value === 'true'
+function readConsoleToggle(key: string, fallback: boolean): boolean {
+  try {
+    const value = localStorage.getItem(key)
+    return value === null ? fallback : value === 'true'
+  } catch {
+    return fallback
+  }
 }
 
 function severityOf(line: LaunchLogLine): number {
@@ -147,9 +155,11 @@ export function ConsoleDrawer() {
   const setConsoleTab = useLauncher((state) => state.setConsoleTab)
   const toast = useLauncher((state) => state.toast)
 
-  const [autoScroll, setAutoScroll] = useState(() => readToggle('ccl-console-autoscroll', true))
-  const [filter, setFilter] = useState<ConsoleFilter>(readFilter)
-  const [collapse, setCollapse] = useState(() => readToggle('ccl-console-collapse', true))
+  // 初始化时读回上次的选择（旧版本确实是读的，不能改成固定默认值），
+  // 但 localStorage 在个别环境里会抛错（隐私模式、配额满），读不到就退回默认值。
+  const [autoScroll, setAutoScroll] = useState(() => readConsoleToggle('ccl-console-autoscroll', true))
+  const [filter, setFilter] = useState<ConsoleFilter>(readConsoleFilter)
+  const [collapse, setCollapse] = useState(() => readConsoleToggle('ccl-console-collapse', true))
   const [fileText, setFileText] = useState('')
   const [fileLoading, setFileLoading] = useState(false)
   const [fileError, setFileError] = useState<string | null>(null)
