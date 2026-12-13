@@ -20,6 +20,8 @@ import { chooseJava, detectJava } from './java'
 import { CancellationError } from './net'
 import { looksClientOnlyMod, prestageVanillaServerJar, readModMeta } from './serverPack'
 import { pathExists } from './version'
+import { extractZipSafely } from './zipExtract'
+import { zipEntryProblem } from './zipPathSafety'
 
 const RUNTIME_LOADERS = new Set(['vanilla', 'fabric', 'forge', 'neoforge'])
 const INSTALL_TIMEOUT_MS = 15 * 60_000
@@ -303,22 +305,14 @@ export async function inspectServerPack(
     return entry ? readSmallEntry(entry, limit) : ''
   }
 
-  const unsafe = allEntries.find((entry) => {
-    const name = entry.entryName.replace(/\\/g, '/')
-    return (
-      name.startsWith('/') ||
-      /^[A-Za-z]:/.test(name) ||
-      name.split('/').includes('..') ||
-      name.includes('\0')
-    )
-  })
+  const unsafe = allEntries.find((entry) => zipEntryProblem(entry.entryName) !== null)
   if (unsafe) {
     checks.push(
       item(
         'zip-safety',
         'ZIP 路径安全',
         'fail',
-        `包内含有不安全的路径：${unsafe.entryName}。不会解压这个包。`
+        `包内含有不安全的路径：${unsafe.entryName}（${zipEntryProblem(unsafe.entryName)}）。不会解压这个包。`
       )
     )
   } else {
@@ -1188,14 +1182,23 @@ export async function verifyServerPack(
     progress('解压到临时目录', 8)
     const zip = new AdmZip(path)
     stripWrapperRoot(zip)
-    await new Promise<void>((resolve, reject) => {
-      zip.extractAllToAsync(temp, true, false, (error) => {
-        if (error) reject(error)
-        else resolve()
-      })
+    // 不能用 extractAllTo：它只做“尽力而为”的路径清洗，第三方服务端包里的
+    // `..` / 绝对路径 / 保留设备名应该在这里整体拒绝，而不是写到临时目录外面。
+    const extracted = await extractZipSafely(zip, temp, {
+      onFile: (index) => {
+        if (index % 200 === 0) progress('解压到临时目录', 8 + Math.min(6, index / 200), null)
+      }
     })
+    if (extracted.unsafe) {
+      throw new Error(`服务端包含有不安全的路径：${extracted.unsafe}。已中止测试，未解压任何文件。`)
+    }
     if (signal.aborted) throw new CancellationError()
-    pushCheck('extract', '解压测试副本', 'pass', '已解压到临时目录，不会改动 ZIP 和原实例。')
+    pushCheck(
+      'extract',
+      '解压测试副本',
+      'pass',
+      `已解压 ${extracted.files} 个文件到临时目录，不会改动 ZIP 和原实例。`
+    )
 
     const port = await freePort()
     const propsPath = join(temp, 'server.properties')

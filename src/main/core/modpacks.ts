@@ -476,6 +476,7 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
             const reuse = await reuseLocalPackFiles({
               jobs: reuseJobs,
               roots,
+              baseDir: minecraftDir,
               signal: stageSignal,
               onProgress: (info) => {
                 if (!info.checked && !info.reused && !info.label) return
