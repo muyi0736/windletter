@@ -80,7 +80,8 @@ jobs:
           if [ -f "$INCREMENTAL" ]; then
             ASSETS+=("$INCREMENTAL")
           else
-            echo "警告：未生成增量包 $INCREMENTAL" >&2
+            echo "错误：未生成增量包 $INCREMENTAL" >&2
+            exit 1
           fi
           gh release create "$GITHUB_REF_NAME" \
             "${ASSETS[@]}" \

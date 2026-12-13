@@ -5,6 +5,19 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import AdmZip from 'adm-zip'
 
+/** 从 app.asar 的 package.json 读取版本；读不到返回 null（由调用方决定如何处理）。 */
+async function readAsarVersion(asarPath) {
+  try {
+    const zip = new AdmZip(asarPath)
+    const entry = zip.getEntry('package.json')
+    if (!entry) return null
+    const data = JSON.parse(entry.getData().toString('utf8'))
+    return typeof data.version === 'string' ? data.version : null
+  } catch {
+    return null
+  }
+}
+
 function usage() {
   console.log(`用法：
   node scripts/make-update-manifest.mjs <安装包.exe> [选项]
@@ -153,6 +166,28 @@ if (!noIncremental) {
   const asarPath = join(unpacked, 'resources', 'app.asar')
   const asarStat = await stat(asarPath).catch(() => null)
   if (asarStat?.isFile()) {
+    // 增量包必须和安装包来自同一次构建。安装包与 win-unpacked 各自有产物时间，
+    // 取错目录（上一次构建的 win-unpacked、或手动替换过的安装包）会得到“能装上但版本不对”的坏增量包：
+    // 客户端启动的 exe 是旧版，用户会看到更新提示反复出现。
+    const unpackedExe = await stat(join(unpacked, `月月月启动器.exe`)).catch(() => null)
+    const unpackedTime = unpackedExe?.mtimeMs ?? asarStat.mtimeMs
+    const skewMs = Math.abs(unpackedTime - info.mtimeMs)
+    if (skewMs > 30 * 60 * 1000) {
+      console.error(
+        `[incremental] win-unpacked 与安装包不是同一批构建（相差 ${Math.round(skewMs / 60000)} 分钟）。\n` +
+          `  安装包：${installer}\n  win-unpacked：${unpacked}\n` +
+          `  请重新执行发布会重新生成两者，或加 --no-incremental 只发布完整包。`
+      )
+      process.exit(1)
+    }
+    const asarVersion = await readAsarVersion(asarPath)
+    if (asarVersion !== version) {
+      console.error(
+        `[incremental] app.asar 里的版本是 ${asarVersion ?? '未知'}，与要发布的 ${version} 不一致。\n` +
+          `  ${asarPath}\n  请重新构建（npm run dist）后再生成清单。`
+      )
+      process.exit(1)
+    }
     const zipPath = resolve(dirname(installer), `incremental-${version}.zip`)
     const zip = new AdmZip()
     zip.addLocalFile(asarPath)
@@ -181,7 +216,14 @@ if (!noIncremental) {
     }
     incrementalInfo = { zipPath, size: zipStat.size }
   } else {
-    console.log('[incremental] 未找到 release/win-unpacked/resources/app.asar，跳过增量包')
+    // 不能静默跳过：客户端只要看到清单里没有 incremental 就会把用户导去整包下载，
+    // 而发布方以为“已经发了补丁”。缺增量包一律中止，让发布当场失败。
+    console.error(
+      `[incremental] 未找到 ${asarPath}，无法生成增量包。\n` +
+        `  请先执行 npm run dist 生成 win-unpacked，或用 --unpacked 指定正确目录。\n` +
+        `  确实要只发完整包时，显式加 --no-incremental（清单里就不会出现 incremental 字段）。`
+    )
+    process.exit(1)
   }
 }
 
