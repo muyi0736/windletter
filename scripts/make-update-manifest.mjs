@@ -5,14 +5,35 @@ import { readFile, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 import AdmZip from 'adm-zip'
 
-/** 从 app.asar 的 package.json 读取版本；读不到返回 null（由调用方决定如何处理）。 */
+/**
+ * 从 app.asar 的 package.json 读取版本；读不到返回 null（由调用方决定如何处理）。
+ *
+ * asar 不是 ZIP（前缀是 pickle 头 + JSON 索引），用 AdmZip 读必然失败，
+ * 所以这里按格式手工解析：16 字节前缀里 offset 12 是 JSON 长度，其后是索引与正文。
+ */
 async function readAsarVersion(asarPath) {
   try {
-    const zip = new AdmZip(asarPath)
-    const entry = zip.getEntry('package.json')
-    if (!entry) return null
-    const data = JSON.parse(entry.getData().toString('utf8'))
-    return typeof data.version === 'string' ? data.version : null
+    const buffer = await readFile(asarPath)
+    if (buffer.length < 20) return null
+    const jsonSize = buffer.readUInt32LE(12)
+    if (jsonSize <= 0 || 16 + jsonSize > buffer.length) return null
+    const header = JSON.parse(buffer.subarray(16, 16 + jsonSize).toString('utf8'))
+    const file = header?.files?.['package.json']
+    if (!file) return null
+    if (typeof file.content === 'string') {
+      return typeof JSON.parse(file.content)?.version === 'string' ? JSON.parse(file.content).version : null
+    }
+    // offset 是相对头部之后的数据区绝对偏移；对末尾几字节是否被改写不敏感，
+    // 因此多取一段再按大括号边界收口，避免 size 与实际正文差几个字节时解析失败。
+    const base = 16 + jsonSize
+    const start = base + Number(file.offset ?? 0)
+    const end = Math.min(buffer.length, start + Number(file.size ?? 0) + 64)
+    const text = buffer.subarray(start, end).toString('utf8')
+    const begin = text.indexOf('{')
+    const close = text.lastIndexOf('}')
+    if (begin < 0 || close <= begin) return null
+    const parsed = JSON.parse(text.slice(begin, close + 1))
+    return typeof parsed.version === 'string' ? parsed.version : null
   } catch {
     return null
   }
