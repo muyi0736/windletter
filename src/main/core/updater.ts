@@ -469,7 +469,14 @@ function parseIncremental(raw: unknown, manifestUrl: URL | null): IncrementalPay
   return urls.length ? { urls, size, sha256 } : null
 }
 
-/** 本机是否支持 asar 替换式增量更新：需要构建时写入的能力标记与标准安装布局。 */
+/**
+ * 本机是否支持 asar 替换式增量更新。
+ *
+ * 判断依据只有一处：安装包在构建时写入的 `resources/update-capability.json`。
+ * 过去还要求 `disableAsarIntegrity: true`——因为打包时换掉 app.asar 会让 Electron 内嵌的
+ * 完整性校验拒绝启动。现在改为「默认开启完整性校验 + 只有能力标记声明 asarSwap 时才关闭」，
+ * 于是这个标记同时承担两件事：告诉旧版本该退回完整包，也告诉打包脚本该关哪一档校验。
+ */
 export function asarSwapSupported(
   options: {
     platform?: NodeJS.Platform

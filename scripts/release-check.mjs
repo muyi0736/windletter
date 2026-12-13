@@ -55,6 +55,34 @@ const forbidden = tracked.filter((path) =>
 )
 check('没有把配置/密钥/构建产物纳入版本库', forbidden.length === 0, forbidden.slice(0, 5).join(', '))
 
+// asar 完整性与增量更新必须由 update-capability.json 一个来源驱动。
+// 只关 fuse 不开标记 → 能启动但没有保护；只开标记不关 fuse → 装完起不来。两种都不该出包。
+const capabilityPath = 'build/update-capability.json'
+const packageJson = JSON.parse(read('package.json'))
+const build = packageJson.build ?? {}
+const asarSwapDeclared = existsSync(capabilityPath)
+  ? JSON.parse(read(capabilityPath))?.asarSwap
+  : undefined
+check(
+  'update-capability.json 显式声明 asarSwap 布尔值',
+  typeof asarSwapDeclared === 'boolean',
+  existsSync(capabilityPath) ? `asarSwap=${String(asarSwapDeclared)}` : `缺少 ${capabilityPath}`
+)
+// electron-builder 的 schema 只收布尔值，${env.X} 展开成字符串会被拒绝，
+// 所以完整性开关必须由 scripts/dist.mjs 按能力生成临时配置，package.json 里保留的是默认值。
+const distScript = existsSync('scripts/dist.mjs') ? read('scripts/dist.mjs') : ''
+check(
+  'scripts/dist.mjs 按能力生成 electron-builder 配置',
+  distScript.includes('disableAsarIntegrity: asarSwap') &&
+    distScript.includes('enableEmbeddedAsarIntegrityValidation: !asarSwap'),
+  'dist.mjs 未按 update-capability.json 改写完整性开关'
+)
+check(
+  'package.json 的默认值仍是“启用完整性校验”',
+  build.disableAsarIntegrity === true && build.electronFuses?.enableEmbeddedAsarIntegrityValidation === false,
+  `disableAsarIntegrity=${String(build.disableAsarIntegrity)} fuse=${String(build.electronFuses?.enableEmbeddedAsarIntegrityValidation)}`
+)
+
 if (releaseMode) {
   const dirty = execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trim()
   check('工作区干净（--release）', dirty.length === 0, dirty ? '存在未提交改动' : '')
