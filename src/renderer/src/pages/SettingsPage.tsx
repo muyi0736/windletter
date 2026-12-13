@@ -734,7 +734,7 @@ export function SettingsPage() {
             <SettingsRow
               wide
               title="启动前优化内存"
-              description="每次启动游戏前回收系统内可访问进程的工作集；不申请管理员权限，可能让其他程序短暂变慢。深度清理仍需在「性能」里手动执行"
+              description="每次启动游戏前回收本用户的启动器与游戏（Java、Minecraft 工具）进程的工作集；不申请管理员权限，也不会动其他程序的进程。深度清理仍需在「性能」里手动执行"
             >
               <Switch
                 checked={settings.optimizeMemoryBeforeLaunch}
@@ -1373,7 +1373,7 @@ export function SettingsPage() {
             </SettingsRow>
             <SettingsRow
               title="优化系统内存"
-              description="回收系统内可访问进程的工作集；深度清理会申请管理员权限，额外清理待机与已修改内存列表。回收的是工作集，继续使用会逐步回涨，游戏运行时不建议使用"
+              description="回收本用户的启动器与游戏（Java、Minecraft 工具）进程的工作集；深度清理会申请管理员权限，额外清理待机与已修改内存列表。回收的是工作集，继续使用会逐步回涨，游戏运行时不建议使用"
             >
               <div className="settings-inline">
                 <button

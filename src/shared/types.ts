@@ -28,7 +28,7 @@ export interface LauncherSettings {
   javaPath: string | null
   autoJava: boolean
   maxMemoryMb: number
-  /** 每次启动游戏前回收系统工作集；不等同于管理员深度清理。 */
+  /** 每次启动游戏前回收本用户启动器与游戏进程的工作集；不等同于管理员深度清理。 */
   optimizeMemoryBeforeLaunch: boolean
   extraJvmArgs: string
   downloadConcurrency: number

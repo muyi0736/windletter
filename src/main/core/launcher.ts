@@ -33,7 +33,8 @@ import {
 } from './version'
 import { isRuleAllowed } from './rules'
 import { GameLogAssembler, type GameLogEvent, type GameLogFeed } from './gameLogFormat'
-import { clearRunningGame, recordRunningGame } from './runningGame'
+import { clearRunningGame, inspectProcessDetails, recordRunningGame } from './runningGame'
+import { decideTerminate, terminateTargetFromRecord, type TerminateTarget } from './processGuard'
 
 const MAX_LOG_LINES = 4000
 const APP_VERSION = app.getVersion()
@@ -56,6 +57,8 @@ interface GameSession {
   key: string
   instanceId: string | null
   versionId: string
+  /** 游戏目录；解析出来之前为 null。结束进程时用来自证“这个 pid 确实是本实例的游戏”。 */
+  gameDir: string | null
   child: ChildProcess | null
   state: LaunchState
   logs: LaunchLogLine[]
@@ -330,6 +333,7 @@ export async function launchGame(
     key,
     instanceId: instanceId ?? null,
     versionId,
+    gameDir: null,
     child: null,
     state: idleState(),
     logs: [],
@@ -370,6 +374,7 @@ export async function launchGame(
     const gameDir = instance
       ? instance.external?.gameDir ?? getInstanceMinecraftDir(instance.id)
       : baseDir
+    session.gameDir = gameDir
     let launchModCount = instance?.modCount ?? 0
     if (instance) {
       try {
@@ -631,7 +636,12 @@ export async function launchGame(
     })
 
     if (signal.aborted) {
-      await terminateProcess(gameProcess)
+      await terminateProcess(gameProcess, {
+        gameDir,
+        versionId,
+        expectedPid: gameProcess.pid ?? null,
+        log: (message) => log(session, 'system', message)
+      })
       throw new CancellationError()
     }
     if (exited) return
@@ -715,8 +725,28 @@ export async function launchGame(
   }
 }
 
-async function terminateProcess(target: ChildProcess): Promise<void> {
+/**
+ * 结束游戏进程前先确认身份。
+ *
+ * 原来拿到 pid 就直接 `taskkill /t /f`。但 PID 会被系统复用（取消启动与 spawn 之间、
+ * 睡眠恢复之后都可能对不上），`/t` 还会连同子进程一起杀，误杀时用户没法察觉也无法挽回。
+ * 现在：进程已不存在 → 直接返回；身份校验不过 → 记日志并放弃。
+ * 校验规则在 processGuard.ts（命令行需含游戏目录/版本号，否则回退到 java(w).exe）。
+ */
+async function terminateProcess(
+  target: ChildProcess,
+  context: { gameDir?: string | null; versionId?: string | null; expectedPid?: number | null; log?: (message: string) => void } = {}
+): Promise<void> {
   if (!target.pid) return
+  const commandLine = await readCommandLine(target.pid)
+  const payload: TerminateTarget = terminateTargetFromRecord(target.pid, null, { commandLine })
+  payload.gameDir = context.gameDir ?? null
+  payload.versionId = context.versionId ?? null
+  const decision = decideTerminate(payload, { selfPid: process.pid, gamePid: context.expectedPid ?? null })
+  if (!decision.ok) {
+    context.log?.(`未结束进程 ${target.pid}：${decision.reason}`)
+    return
+  }
   if (process.platform === 'win32') {
     await new Promise<void>((resolve) => {
       const killer = spawn('taskkill', ['/pid', String(target.pid), '/t', '/f'], {
@@ -735,11 +765,26 @@ async function terminateProcess(target: ChildProcess): Promise<void> {
   }
 }
 
+/** 取命令行；进程已退出或查询失败时返回 null（由 decideTerminate 回退到映像名判断）。 */
+async function readCommandLine(pid: number): Promise<string | null> {
+  try {
+    const details = await inspectProcessDetails(pid)
+    return details.alive ? details.commandLine : null
+  } catch {
+    return null
+  }
+}
+
 async function stopSession(session: GameSession | null): Promise<void> {
   if (!session || session.state.status !== 'running' || !session.child) return
   session.intentionalStop = true
   log(session, 'system', '正在结束游戏进程…')
-  await terminateProcess(session.child)
+  await terminateProcess(session.child, {
+    gameDir: session.gameDir,
+    versionId: session.versionId,
+    expectedPid: session.state.pid ?? null,
+    log: (message) => log(session, 'system', message)
+  })
 }
 
 export async function stopGame(): Promise<void> {

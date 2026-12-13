@@ -87,6 +87,7 @@ import {
 } from './core/downloadLog'
 import { buildJavaAssignments } from './core/javaAssignments'
 import { releaseMemory } from './core/memoryOptimize'
+import { checkShellPath, collectShellPathRoots, shellPathError } from './core/shellPaths'
 import { installVanillaVersion } from './core/installer'
 import {
   createLoaderInstance,
@@ -318,6 +319,7 @@ import {
   downloadLauncherUpdate,
   getLauncherUpdateState,
   installLauncherUpdate,
+  registerQuitHook,
   setUpdaterListener
 } from './core/updater'
 
@@ -367,6 +369,17 @@ if (memorySaver) {
 let mainWindow: BrowserWindow | null = null
 let allowClose = false
 let memoryTrimTimer: NodeJS.Timeout | null = null
+// 提前声明：下面的退出回调会引用它，放在后面会踩到 TDZ。
+let tray: Tray | null = null
+
+// 自动更新安装完成后必须真正退出：托盘模式下 closeToTray 会拦下 app.quit() 关窗的那一步，
+// 旧进程留着，增量脚本等到超时后仍会去覆盖正在运行使用的 app.asar。
+registerQuitHook(() => {
+  allowClose = true
+  tray?.destroy()
+  tray = null
+  mainWindow?.destroy()
+})
 
 function scheduleAppMemoryTrim(): void {
   if (!memorySaver || memoryTrimTimer) return
@@ -375,7 +388,6 @@ function scheduleAppMemoryTrim(): void {
     void releaseMemory('app').catch(() => undefined)
   }, 1200)
 }
-let tray: Tray | null = null
 let prevTasksRunning = false
 const seenDoneTasks = new Set<string>()
 const BOOT_T0 = Date.now()
@@ -1220,15 +1232,37 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
     await shell.openExternal(url)
   })
 
+  // 打开/定位路径只在启动器自己的目录与游戏目录树里生效。
+  // 根目录里没有的东西（例如用户自己挑的截图）不解析符号链接：宁可拒绝，
+  // 也不让渲染层被注入后把“打开文件”变成任意程序执行。
+  const shellTarget = async (rawPath: unknown) => {
+    const settings = getSettings()
+    const instanceBaseDirs: string[] = []
+    for (const instance of await listInstances().catch(() => [])) {
+      instanceBaseDirs.push(instance.baseDir || settings.gameDir)
+    }
+    const roots = collectShellPathRoots({
+      configDir: getConfigDir(),
+      cacheDir: getCacheDir(),
+      logDir: getLogDir(),
+      settings,
+      instanceBaseDirs
+    })
+    return checkShellPath(roots, rawPath)
+  }
+
   ipcMain.handle('app:open-path', async (_event, path: unknown) => {
-    if (typeof path !== 'string' || !path) throw new Error('无效的路径')
-    const error = await shell.openPath(path)
+    // 只放行启动器自己的目录与游戏目录树：渲染层被注入时不能借这个入口打开任意文件。
+    const check = await shellTarget(path)
+    if (!check.ok) throw new Error(shellPathError(check))
+    const error = await shell.openPath(check.path)
     if (error) throw new Error(error)
   })
 
   ipcMain.handle('app:reveal-path', (_event, path: unknown) => {
-    if (typeof path !== 'string' || !path) throw new Error('无效的路径')
-    shell.showItemInFolder(path)
+    void shellTarget(path).then((check) => {
+      if (check.ok) shell.showItemInFolder(check.path)
+    })
   })
 
   ipcMain.handle('app:pick-directory', async (_event, title?: unknown, defaultPath?: unknown) => {

@@ -169,6 +169,14 @@ export async function inspectRunningGame(): Promise<RunningGameInfo | null> {
   return alive[0] ?? null
 }
 
+/**
+ * 给“结束进程”用的进程详情：pid 是否还存在、映像名、命令行。
+ * 供 launcher.ts 在 taskkill 之前确认 pid 没有被系统复用（见 processGuard.ts）。
+ */
+export async function inspectProcessDetails(pid: number): Promise<ProcessDetails> {
+  return inspectProcess(pid)
+}
+
 async function waitForExit(pid: number, timeoutMs = 5000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
