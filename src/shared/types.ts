@@ -2279,6 +2279,17 @@ export interface LauncherApi {
     openExternal: (url: string) => Promise<void>
     restart: () => Promise<void>
     releaseMemory: (scope?: 'app' | 'system') => Promise<{ beforeKb: number; afterKb: number; processes?: number }>
+    /** 各进程的内存构成，用于排障时区分「渲染层泄漏」与「GPU/原生缓存」。 */
+    memoryBreakdown: () => Promise<
+      Array<{
+        pid: number
+        type: string
+        name: string
+        workingSetMb: number
+        peakWorkingSetMb: number
+        privateMb: number
+      }>
+    >
     releaseMemoryElevated: () => Promise<{
       cancelled: boolean
       beforeKb?: number

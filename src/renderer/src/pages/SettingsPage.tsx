@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
+  Activity,
   AppWindow,
   Archive,
   Check,
@@ -43,7 +44,7 @@ import type {
 } from '@shared/types'
 import { useLauncher } from '../store'
 import { applyAccent, applyTheme, customBackgroundUrls } from '../lib/appearance'
-import { cleanError, formatBytes, formatMemory, javaRequirement, loaderLabel } from '../lib/format'
+import { cleanError, formatBytes, formatMemory, javaRequirement, loaderLabel, memoryLabel } from '../lib/format'
 import {
   Badge,
   EmptyState,
@@ -213,6 +214,9 @@ export function SettingsPage() {
   const [releasingMemory, setReleasingMemory] = useState(false)
   const [proxyValue, setProxyValue] = useState('')
   const [elevatingMemory, setElevatingMemory] = useState(false)
+  const [memoryBreakdown, setMemoryBreakdown] = useState<
+    Array<{ pid: number; type: string; name: string; workingSetMb: number; peakWorkingSetMb: number; privateMb: number }> | null
+  >(null)
   const [javaAssignOpen, setJavaAssignOpen] = useState(false)
   const [searchAliasOpen, setSearchAliasOpen] = useState(false)
   const [backupManagerOpen, setBackupManagerOpen] = useState(false)
@@ -510,6 +514,15 @@ export function SettingsPage() {
       toast('error', '释放内存失败', cleanError(error))
     } finally {
       setReleasingMemory(false)
+    }
+  }
+
+  // 内存构成：把总量拆成各进程，避免把「渲染层泄漏」和「GPU 缓存本来就这么大」混为一谈。
+  const inspectMemory = async () => {
+    try {
+      setMemoryBreakdown(await window.ccl.app.memoryBreakdown())
+    } catch (error) {
+      toast('error', '读取内存构成失败', cleanError(error))
     }
   }
 
@@ -1394,8 +1407,33 @@ export function SettingsPage() {
                   {elevatingMemory ? <Spinner size={13} /> : <ShieldCheck size={13} />}
                   深度清理（管理员）
                 </button>
+                <button
+                  type="button"
+                  className="button button--ghost button--sm"
+                  onClick={() => void inspectMemory()}
+                >
+                  <Activity size={13} />
+                  查看内存构成
+                </button>
               </div>
             </SettingsRow>
+            {memoryBreakdown && memoryBreakdown.length > 0 && (
+              <SettingsRow
+                title="内存构成"
+                description="按进程拆开看。渲染层的 JS 堆通常只有几 MB，占用大头多在 GPU 合成与原生缓存，这决定了优化该往哪里使劲"
+              >
+                <div className="settings-inline" style={{ flexWrap: 'wrap', gap: 8 }}>
+                  {memoryBreakdown.map((item) => (
+                    <span key={item.pid} className="badge badge--soft">
+                      {memoryLabel(item.type)} · {item.workingSetMb} MB
+                    </span>
+                  ))}
+                  <span className="badge badge--soft">
+                    合计 · {memoryBreakdown.reduce((sum, item) => sum + item.workingSetMb, 0)} MB
+                  </span>
+                </div>
+              </SettingsRow>
+            )}
           </SettingsSection>
 
           <SettingsSection

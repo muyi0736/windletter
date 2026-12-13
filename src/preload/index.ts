@@ -42,6 +42,7 @@ const api: LauncherApi = {
     restart: () => ipcRenderer.invoke('app:restart'),
     releaseMemory: (scope) => ipcRenderer.invoke('app:release-memory', scope),
     releaseMemoryElevated: () => ipcRenderer.invoke('app:release-memory-elevated'),
+    memoryBreakdown: () => ipcRenderer.invoke('app:memory-breakdown'),
     openPath: (path) => ipcRenderer.invoke('app:open-path', path),
     revealPath: (path) => ipcRenderer.invoke('app:reveal-path', path),
     pickDirectory: (title, defaultPath) =>

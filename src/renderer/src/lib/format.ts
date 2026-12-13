@@ -68,6 +68,21 @@ export function formatMemory(mb: number): string {
   return `${mb} MB`
 }
 
+export function memoryLabel(type: string): string {
+  switch (type) {
+    case 'Browser':
+      return '主进程'
+    case 'Tab':
+      return '界面'
+    case 'GPU':
+      return 'GPU'
+    case 'Utility':
+      return '网络/工具'
+    default:
+      return type
+  }
+}
+
 export function formatDate(input: string | number | null | undefined): string {
   if (!input) return '未知'
   const date = new Date(input)

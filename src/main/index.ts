@@ -1204,6 +1204,21 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
     return releaseMemory(rawScope === 'system' ? 'system' : 'app')
   })
 
+  // 内存构成：把「谁在占」摊开给界面看，而不是只给一个总数字。
+  // 排障时经常需要区分「渲染层真的泄漏了」和「GPU/原生缓存本来就大」，
+  // 只看总量会把这两件事混为一谈。
+  ipcMain.handle('app:memory-breakdown', () => {
+    const toMb = (kb: number): number => Math.round(kb / 1024)
+    return app.getAppMetrics().map((metric) => ({
+      pid: metric.pid,
+      type: metric.type,
+      name: metric.name ?? metric.serviceName ?? metric.type,
+      workingSetMb: toMb(metric.memory?.workingSetSize ?? 0),
+      peakWorkingSetMb: toMb(metric.memory?.peakWorkingSetSize ?? 0),
+      privateMb: toMb(metric.memory?.privateBytes ?? 0)
+    }))
+  })
+
   ipcMain.handle('app:image-data-url', async (_event, rawPath: unknown) => {
     if (typeof rawPath !== 'string' || !isAbsolute(rawPath)) return null
     try {
@@ -3920,7 +3935,10 @@ function createWindow(): void {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
       contextIsolation: true,
-      nodeIntegration: false
+      nodeIntegration: false,
+      // 窗口被最小化或切到后台时，把渲染层的合成/动画降到最低。
+      // 启动器经常挂在托盘里跑一整天，这一项直接决定空闲时的 GPU 与 CPU 开销。
+      backgroundThrottling: true
     }
   })
   mainWindow = win
@@ -3973,6 +3991,17 @@ function createWindow(): void {
   win.webContents.on('will-navigate', (event, url) => {
     if (url !== win.webContents.getURL()) event.preventDefault()
   })
+
+  // 窗口收进托盘/最小化后，用户已经看不到界面，此时回收工作集最划算：
+  // 下次展开时按需换页回来，代价很小；而长期挂机时省下的几百 MB 是实打实的。
+  // 与 memorySaver 开关无关——这是一次性的被动回收，不会造成使用中途卡顿。
+  const trimWhenBackgrounded = (): void => {
+    setTimeout(() => {
+      if (!win.isDestroyed() && !win.isVisible()) void releaseMemory('app').catch(() => undefined)
+    }, 1500)
+  }
+  win.on('hide', trimWhenBackgrounded)
+  win.on('minimize', trimWhenBackgrounded)
   win.webContents.on('before-input-event', (event, input) => {
     if (!app.isPackaged && input.key === 'F12' && input.type === 'keyDown') {
       win.webContents.toggleDevTools()
