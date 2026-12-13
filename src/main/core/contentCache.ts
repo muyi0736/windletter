@@ -198,6 +198,10 @@ export async function linkFromCache(
 
 /**
  * 下载并校验完成后写入全局缓存。相同 SHA1 的并发写入会被合并。
+ *
+ * 这里刻意用复制而不是硬链接：缓存与游戏目录一旦共享 inode，玩家在游戏里或外部工具
+ * 原地改写 mod/资源包，就会把缓存一起写坏，之后其它实例复用同一哈希拿到的是坏文件。
+ * 缓存本身按哈希去重，同一份内容只存一次，复制带来的额外写入只发生一次。
  */
 export async function storeInCache(
   sha1: string,
@@ -227,13 +231,6 @@ export async function storeInCache(
       if (sourceStat.size <= 0) return
       if (expectedSize != null && sourceStat.size !== expectedSize) return
       await fs.mkdir(dirname(object), { recursive: true })
-      try {
-        await fs.link(source, object)
-        void pruneCacheIfNeeded()
-        return
-      } catch {
-        /* 跨卷或文件系统不支持硬链接，退化为复制 */
-      }
       const temp = `${object}.${process.pid}.${Date.now()}.tmp`
       try {
         await fs.copyFile(source, temp)

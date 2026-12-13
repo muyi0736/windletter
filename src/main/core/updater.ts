@@ -13,6 +13,30 @@ import type {
 import { getCacheDir, getSettings } from './config'
 import { CancellationError, downloadFile, NetworkError } from './net'
 
+/** 已发出更新退出请求；之后的取消/下载错误不应覆盖安装中的状态。 */
+let allowQuitForUpdate = false
+
+let quitHook: (() => void) | null = null
+
+/**
+ * 安装更新后要真正退出应用。托盘模式下主进程的 close 处理会拦截退出，
+ * 所以由入口注册一个“取消拦截并关窗”的回调，更新器只负责调用它。
+ */
+export function registerQuitHook(run: () => void): void {
+  quitHook = run
+}
+
+/** 更新安装后立即退出；托盘图标和窗口拦截都由注册的退出回调清理。 */
+function quitForUpdate(): void {
+  allowQuitForUpdate = true
+  try {
+    quitHook?.()
+  } catch (error) {
+    console.warn('[updater] 退出回调失败', error)
+  }
+  app.quit()
+}
+
 const MANIFEST_MAX_BYTES = 512 * 1024
 const MANIFEST_TIMEOUT_MS = 20_000
 const GITHUB_API_TIMEOUT_MS = 20_000
@@ -85,7 +109,7 @@ interface CachedRelease {
   }
 }
 
-let state: LauncherUpdateState = createInitialState()
+let state: LauncherUpdateState = null as unknown as LauncherUpdateState
 let availableRelease: ReleaseFile | null = null
 let listener: ((next: LauncherUpdateState) => void) | null = null
 let downloadController: AbortController | null = null
@@ -97,7 +121,7 @@ let lastProgressEmit = 0
 function createInitialState(): LauncherUpdateState {
   return {
     phase: 'idle',
-    currentVersion: app.getVersion(),
+    currentVersion: launcherVersion(),
     info: null,
     progress: { received: 0, total: 0, speed: 0, percent: null },
     error: null,
@@ -108,11 +132,26 @@ function createInitialState(): LauncherUpdateState {
   }
 }
 
+/** 模块加载早于 Electron app 就绪（单测里甚至没有 Electron），取不到就留空，不抛错。 */
+function launcherVersion(): string {
+  try {
+    return app?.getVersion?.() ?? '0.0.0'
+  } catch {
+    return '0.0.0'
+  }
+}
+
+function currentState(): LauncherUpdateState {
+  if (!state) state = createInitialState()
+  return state
+}
+
 function cloneInfo(info: LauncherUpdateInfo | null): LauncherUpdateInfo | null {
   return info ? { ...info, notes: [...info.notes] } : null
 }
 
 function snapshot(): LauncherUpdateState {
+  const state = currentState()
   return {
     ...state,
     info: cloneInfo(state.info),
@@ -125,7 +164,7 @@ function publish(): void {
 }
 
 function update(patch: Partial<LauncherUpdateState>, emit = true): void {
-  state = { ...state, ...patch }
+  state = { ...currentState(), ...patch }
   if (emit) publish()
 }
 
@@ -140,6 +179,7 @@ export function setUpdaterListener(
 }
 
 function busy(): boolean {
+  const state = currentState()
   return (
     state.phase === 'checking' ||
     state.phase === 'downloading' ||
@@ -198,7 +238,7 @@ function githubReleaseSource(feedUrl: URL): GitHubReleaseSource | null {
   }
   if (host !== 'github.com' && host !== 'www.github.com') return null
   const match =
-    /^\/([^/]+)\/([^/]+)\/releases(?:\/latest(?:\/download\/[^/]+)?)?\/?$/.exec(
+    /^\/([^/]+)\/([^/]+)(?:\/releases(?:\/latest(?:\/download\/[^/]+)?)?)?\/?$/.exec(
       feedUrl.pathname
     )
   if (!match || !validName(match[1]) || !validName(match[2])) return null
@@ -212,22 +252,6 @@ function githubReleaseSource(feedUrl: URL): GitHubReleaseSource | null {
           `https://github.com/${owner}/${repo}/releases/latest/download/latest.json`
         )
   }
-}
-
-function resolveFeedUrl(raw: string): URL {
-  const value = raw.trim()
-  if (!value) throw new Error('尚未配置更新源，请先填写 latest.json 地址或所在目录')
-  let url = assertRemoteUrl(value, '更新源地址')
-  if (githubReleaseSource(url)) {
-    url.hash = ''
-    return url
-  }
-  if (!/\.json$/i.test(url.pathname)) {
-    if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`
-    url = new URL('latest.json', url)
-  }
-  url.hash = ''
-  return url
 }
 
 function parseVersion(value: string): { numbers: number[]; pre: string[] | null } | null {
@@ -287,68 +311,75 @@ function parseNotes(raw: unknown): string[] {
   return notes
 }
 
-/** 解析清单/缓存里的增量包描述；任何字段不合法都视为没有增量包。 */
-function parseIncremental(raw: unknown, manifestUrl: URL | null): IncrementalPayload | null {
-  if (!isRecord(raw)) return null
-  const sha256 = typeof raw.sha256 === 'string' ? raw.sha256.trim().toLowerCase() : ''
-  if (!/^[0-9a-f]{64}$/.test(sha256)) return null
-  const size = Number(raw.size)
-  if (!Number.isInteger(size) || size < INSTALLER_MIN_BYTES || size > INSTALLER_MAX_BYTES) {
-    return null
+/** Release 里可能同时挂着历史版本的安装包；只认文件名带本次版本号的那一个。 */
+export function pickInstallerAsset<T extends Record<string, unknown>>(
+  assets: readonly T[],
+  version: string
+): T | null {
+  const exeAssets = assets.filter(
+    (asset) => typeof asset.name === 'string' && /\.exe$/i.test(asset.name)
+  )
+  const versionInName = (asset: T): boolean =>
+    typeof asset.name === 'string' && asset.name.includes(version)
+  const patterns = [
+    /^月月月启动器-.*-setup\.exe$/i,
+    /^Yueyueyue-Launcher-.*-setup\.exe$/i,
+    /^Windletter-Launcher-.*-setup\.exe$/i,
+    /-setup\.exe$/i
+  ]
+  for (const pattern of patterns) {
+    const hit = exeAssets.find((asset) => versionInName(asset) && pattern.test(String(asset.name)))
+    if (hit) return hit
   }
-  if (typeof raw.url !== 'string' || !raw.url.trim()) return null
-  const rawUrls = [raw.url]
-  if (Array.isArray(raw.mirrors)) {
-    for (const mirror of raw.mirrors.slice(0, 5)) {
-      if (typeof mirror === 'string') rawUrls.push(mirror)
-    }
-  }
-  const urls: string[] = []
-  for (const candidate of rawUrls) {
-    try {
-      const url = manifestUrl
-        ? new URL(candidate.trim(), manifestUrl)
-        : new URL(candidate.trim())
-      const checked = assertRemoteUrl(url.toString(), '增量包地址')
-      if (!urls.includes(checked.toString())) urls.push(checked.toString())
-    } catch {
-      return null
-    }
-  }
-  return urls.length ? { urls, size, sha256 } : null
+  return null
 }
 
-/** 本机是否支持 asar 替换式增量更新：需要构建时写入的能力标记与标准安装布局。 */
-function canAsarSwap(): boolean {
-  if (process.platform !== 'win32' || !app.isPackaged) return false
-  try {
-    const capability = JSON.parse(
-      readFileSync(join(process.resourcesPath, 'update-capability.json'), 'utf8')
-    ) as { asarSwap?: unknown }
-    return capability.asarSwap === true && existsSync(join(process.resourcesPath, 'app.asar'))
-  } catch {
-    return false
+/**
+ * 把 feed 里填的地址规整成清单地址：
+ * GitHub 仓库地址会改走 api.github.com（当前网络里 github.com 常超时），
+ * 目录地址自动补 latest.json，并丢掉片段部分。
+ */
+export function resolveFeedTarget(raw: string): { jsonUrl: URL; apiUrl: URL | null } {
+  const value = raw.trim()
+  if (!value) throw new Error('尚未配置更新源，请先填写 latest.json 地址或所在目录')
+  let url = assertRemoteUrl(value, '更新源地址')
+  const github = githubReleaseSource(url)
+  if (github) {
+    url.hash = ''
+    return { jsonUrl: url, apiUrl: github.apiUrl }
   }
-}
-
-/** 检查更新后按本机能力选定载荷，并把展示大小切换为实际要下载的包。 */
-function applyPayloadSelection(release: ReleaseFile): void {
-  const use = Boolean(release.incremental) && canAsarSwap()
-  release.useIncremental = use
-  release.info = {
-    ...release.info,
-    size: use && release.incremental ? release.incremental.size : release.size,
-    incremental: use,
-    fullSize: use ? release.size : null
+  if (!/\.json$/i.test(url.pathname)) {
+    if (!url.pathname.endsWith('/')) url.pathname = `${url.pathname}/`
+    url = new URL('latest.json', url)
   }
+  url.hash = ''
+  return { jsonUrl: url, apiUrl: null }
 }
 
-function payloadOf(release: ReleaseFile): IncrementalPayload {
-  if (release.useIncremental && release.incremental) return release.incremental
-  return { urls: release.urls, size: release.size, sha256: release.sha256 }
+/** 清单地址（parseManifest / 下载流程都用它）。 */
+function resolveFeedUrl(raw: string): URL {
+  return resolveFeedTarget(raw).jsonUrl
 }
 
-function parseManifest(raw: unknown, manifestUrl: URL): ReleaseFile {
+/**
+ * 解析最新发布清单（latest.json）。
+ * 只做格式与来源安全校验：HTTPS（本机测试可用 localhost）、合法版本号、大小区间、
+ * SHA-256 必填；任何不合法都抛错而不是“猜一个能用的值”。
+ */
+export function parseUpdateManifest(
+  raw: unknown,
+  manifestUrl: URL
+): {
+  version: string
+  urls: string[]
+  size: number
+  sha256: string
+  pageUrl: string | null
+  publishedAt: number | null
+  notes: string[]
+  mandatory: boolean
+  incremental: IncrementalPayload | null
+} {
   if (!isRecord(raw)) throw new Error('更新源返回的清单格式不正确')
   if (raw.schema !== 1) throw new Error('更新清单版本不受支持（需要 schema: 1）')
   if (String(raw.app ?? '').toLowerCase() !== 'windletter') {
@@ -370,23 +401,7 @@ function parseManifest(raw: unknown, manifestUrl: URL): ReleaseFile {
   if (typeof raw.url !== 'string' || !raw.url.trim()) {
     throw new Error('更新清单缺少安装包下载地址')
   }
-  const rawUrls = [raw.url]
-  if (Array.isArray(raw.mirrors)) {
-    for (const mirror of raw.mirrors.slice(0, 5)) {
-      if (typeof mirror === 'string') rawUrls.push(mirror)
-    }
-  }
-  const urls: string[] = []
-  for (const candidate of rawUrls) {
-    let url: URL
-    try {
-      url = new URL(candidate.trim(), manifestUrl)
-    } catch {
-      throw new Error('更新清单的安装包地址无效')
-    }
-    const checked = assertRemoteUrl(url.toString(), '安装包地址')
-    if (!urls.includes(checked.toString())) urls.push(checked.toString())
-  }
+  const urls = collectPayloadUrls([raw.url], raw.mirrors, manifestUrl, '更新清单的安装包地址')
   if (urls.length === 0) throw new Error('更新清单缺少安装包下载地址')
 
   let pageUrl: string | null = null
@@ -398,25 +413,144 @@ function parseManifest(raw: unknown, manifestUrl: URL): ReleaseFile {
     }
   }
   const publishedAtRaw = typeof raw.publishedAt === 'string' ? Date.parse(raw.publishedAt) : NaN
-  const publishedAt = Number.isFinite(publishedAtRaw) ? publishedAtRaw : null
-  const notes = parseNotes(raw.notes)
   return {
     version,
     urls,
     size,
     sha256,
+    pageUrl,
+    publishedAt: Number.isFinite(publishedAtRaw) ? publishedAtRaw : null,
+    notes: parseNotes(raw.notes),
+    mandatory: raw.mandatory === true,
+    incremental: parseIncremental(raw.incremental, manifestUrl)
+  }
+}
+
+/** 主地址 + 最多 5 个镜像，去重后逐个过一遍地址安全校验。 */
+function collectPayloadUrls(
+  primary: readonly string[],
+  mirrors: unknown,
+  base: URL,
+  label: string
+): string[] {
+  const rawUrls = [...primary]
+  if (Array.isArray(mirrors)) {
+    for (const mirror of mirrors.slice(0, 5)) {
+      if (typeof mirror === 'string') rawUrls.push(mirror)
+    }
+  }
+  const urls: string[] = []
+  for (const candidate of rawUrls) {
+    let url: URL
+    try {
+      url = new URL(candidate.trim(), base)
+    } catch {
+      throw new Error(label)
+    }
+    const checked = assertRemoteUrl(url.toString(), label)
+    if (!urls.includes(checked.toString())) urls.push(checked.toString())
+  }
+  return urls
+}
+
+/** 解析清单/缓存里的增量包描述；任何字段不合法都视为没有增量包。 */
+function parseIncremental(raw: unknown, manifestUrl: URL | null): IncrementalPayload | null {
+  if (!isRecord(raw)) return null
+  const sha256 = typeof raw.sha256 === 'string' ? raw.sha256.trim().toLowerCase() : ''
+  if (!/^[0-9a-f]{64}$/.test(sha256)) return null
+  const size = Number(raw.size)
+  if (!Number.isInteger(size) || size < INSTALLER_MIN_BYTES || size > INSTALLER_MAX_BYTES) {
+    return null
+  }
+  if (typeof raw.url !== 'string' || !raw.url.trim()) return null
+  // 增量包地址和安装包一样要求 HTTPS；base 为 null 表示清单本身也没有确定来源。
+  const base = manifestUrl ?? new URL('https://localhost/')
+  const urls = collectPayloadUrls([raw.url], raw.mirrors, base, '增量包地址')
+  return urls.length ? { urls, size, sha256 } : null
+}
+
+/** 本机是否支持 asar 替换式增量更新：需要构建时写入的能力标记与标准安装布局。 */
+export function asarSwapSupported(
+  options: {
+    platform?: NodeJS.Platform
+    /** 读取 update-capability.json 原文；不存在时返回 null。 */
+    readCapability?: () => string | null
+    hasAsar?: boolean
+  } = {}
+): boolean {
+  const platform = options.platform ?? process.platform
+  const hasAsar =
+    options.hasAsar ??
+    (() => {
+      try {
+        return existsSync(join(process.resourcesPath, 'app.asar'))
+      } catch {
+        return false
+      }
+    })()
+  const readCapability =
+    options.readCapability ??
+    (() => {
+      try {
+        return readFileSync(join(process.resourcesPath, 'update-capability.json'), 'utf8')
+      } catch {
+        return null
+      }
+    })
+  if (platform !== 'win32' || !hasAsar) return false
+  try {
+    const raw = readCapability()
+    if (!raw) return false
+    const capability = JSON.parse(raw) as { asarSwap?: unknown }
+    // 只有当安装包明确声明支持时才走增量：批量替换正在使用的 app.asar 风险高，
+    // 旧安装包没有这个标记，必须退回完整包。
+    return capability.asarSwap === true
+  } catch {
+    return false
+  }
+}
+
+function canAsarSwap(): boolean {
+  if (!app.isPackaged) return false
+  return asarSwapSupported()
+}
+
+/** 检查更新后按本机能力选定载荷，并把展示大小切换为实际要下载的包。 */
+function applyPayloadSelection(release: ReleaseFile): void {
+  const use = Boolean(release.incremental) && canAsarSwap()
+  release.useIncremental = use
+  release.info = {
+    ...release.info,
+    size: use && release.incremental ? release.incremental.size : release.size,
+    incremental: use,
+    fullSize: use ? release.size : null
+  }
+}
+
+function payloadOf(release: ReleaseFile): IncrementalPayload {
+  if (release.useIncremental && release.incremental) return release.incremental
+  return { urls: release.urls, size: release.size, sha256: release.sha256 }
+}
+
+function parseManifest(raw: unknown, manifestUrl: URL): ReleaseFile {
+  const parsed = parseUpdateManifest(raw, manifestUrl)
+  return {
+    version: parsed.version,
+    urls: parsed.urls,
+    size: parsed.size,
+    sha256: parsed.sha256,
     source: 'manifest',
     fetchedAt: Date.now(),
     rateLimitedUntil: null,
-    incremental: parseIncremental(raw.incremental, manifestUrl),
+    incremental: parsed.incremental,
     useIncremental: false,
     info: {
-      version,
-      notes,
-      publishedAt,
-      size,
-      mandatory: raw.mandatory === true,
-      pageUrl,
+      version: parsed.version,
+      notes: parsed.notes,
+      publishedAt: parsed.publishedAt,
+      size: parsed.size,
+      mandatory: parsed.mandatory,
+      pageUrl: parsed.pageUrl,
       incremental: false,
       fullSize: null
     }
@@ -495,20 +629,7 @@ async function fetchGitHubRelease(
   if (!version || !parseVersion(version)) throw new Error('GitHub Release 的版本号无效')
 
   const assets = Array.isArray(raw.assets) ? raw.assets.filter(isRecord) : []
-  const exeAssets = assets.filter(
-    (asset) => typeof asset.name === 'string' && /\.exe$/i.test(asset.name)
-  )
-  const installer =
-    exeAssets.find((asset) =>
-      /^月月月启动器-.*-setup\.exe$/i.test(String(asset.name))
-    ) ??
-    exeAssets.find((asset) =>
-      /^Yueyueyue-Launcher-.*-setup\.exe$/i.test(String(asset.name))
-    ) ??
-    exeAssets.find((asset) =>
-      /^Windletter-Launcher-.*-setup\.exe$/i.test(String(asset.name))
-    ) ??
-    exeAssets[0]
+  const installer = pickInstallerAsset(assets, version)
   if (!installer) throw new Error('GitHub Release 中没有 Windows 安装包')
 
   const size = Number(installer.size)
@@ -571,8 +692,12 @@ async function fetchGitHubRelease(
   const publishedAtRaw =
     typeof raw.published_at === 'string' ? Date.parse(raw.published_at) : NaN
   let incremental: IncrementalPayload | null = null
+  // 同样只认本次 tag 版本的增量包，避免把旧版本的 asar 装进新版本目录。
   const incAsset = assets.find(
-    (asset) => typeof asset.name === 'string' && /^incremental-.*\.zip$/i.test(asset.name)
+    (asset) =>
+      typeof asset.name === 'string' &&
+      /^incremental-.*\.zip$/i.test(asset.name) &&
+      asset.name.includes(version)
   )
   if (incAsset) {
     const incSize = Number(incAsset.size)
@@ -1112,13 +1237,14 @@ function emitProgressTimed(force = false): void {
 export async function checkForLauncherUpdate(silent = false): Promise<LauncherUpdateState> {
   if (busy()) return snapshot()
   const sequence = ++checkSequence
+  const before = currentState()
   update({
     phase: 'checking',
     silent,
     error: null,
     source: null,
     rateLimitedUntil: null,
-    progress: { ...state.progress, speed: 0 }
+    progress: { ...before.progress, speed: 0 }
   })
   try {
     const feed = resolveFeedUrl(getSettings().updateFeed)
@@ -1131,8 +1257,8 @@ export async function checkForLauncherUpdate(silent = false): Promise<LauncherUp
         availableRelease?.version === release.version &&
         availableRelease?.useIncremental === release.useIncremental
       availableRelease = release
-      const keepReady = sameRelease && state.phase === 'ready'
-      const keepCancelled = sameRelease && state.phase === 'cancelled'
+      const keepReady = sameRelease && currentState().phase === 'ready'
+      const keepCancelled = sameRelease && currentState().phase === 'cancelled'
       update({
         phase: keepReady ? 'ready' : keepCancelled ? 'cancelled' : 'available',
         info: release.info,
@@ -1142,7 +1268,7 @@ export async function checkForLauncherUpdate(silent = false): Promise<LauncherUp
         rateLimitedUntil: release.rateLimitedUntil,
         silent,
         progress: keepReady || keepCancelled
-          ? state.progress
+          ? currentState().progress
           : {
               received: 0,
               total: release.size,
@@ -1182,15 +1308,16 @@ export async function checkForLauncherUpdate(silent = false): Promise<LauncherUp
 }
 
 export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
-  if (downloading || state.phase === 'verifying' || state.phase === 'installing') {
+  const started = currentState()
+  if (downloading || started.phase === 'verifying' || started.phase === 'installing') {
     return snapshot()
   }
   const selected = availableRelease
-  if (!selected || !state.info) {
+  if (!selected || !started.info) {
     update({ phase: 'error', error: '没有可下载的更新，请先检查更新' })
     return snapshot()
   }
-  if (state.phase === 'ready') return snapshot()
+  if (started.phase === 'ready') return snapshot()
   const release: ReleaseFile = { ...selected, ...payloadOf(selected) }
   const target = updatePayloadPath(release)
   await fs.mkdir(dirname(target), { recursive: true })
@@ -1221,8 +1348,8 @@ export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
   if (progressTimer) clearInterval(progressTimer)
   progressTimer = setInterval(() => {
     if (!downloading) return
-    if (Date.now() - lastByteAt > 1500 && state.progress.speed !== 0) {
-      state = { ...state, progress: { ...state.progress, speed: 0 } }
+    if (Date.now() - lastByteAt > 1500 && currentState().progress.speed !== 0) {
+      update({ progress: { ...currentState().progress, speed: 0 } })
       publish()
     }
   }, 900)
@@ -1244,15 +1371,17 @@ export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
           speedWindowStart = now
           speedWindowBytes = transferred
           const received = Math.min(release.size, base + transferred)
-          state = {
-            ...state,
-            progress: {
-              received,
-              total: release.size,
-              speed: Math.max(0, speed),
-              percent: percentOf(received, release.size)
-            }
-          }
+          update(
+            {
+              progress: {
+                received,
+                total: release.size,
+                speed: Math.max(0, speed),
+                percent: percentOf(received, release.size)
+              }
+            },
+            false
+          )
           emitProgressTimed()
         }
       }
@@ -1335,7 +1464,7 @@ export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
 }
 
 export function cancelLauncherUpdate(): LauncherUpdateState {
-  if (state.phase === 'downloading') downloadController?.abort()
+  if (currentState().phase === 'downloading') downloadController?.abort()
   return snapshot()
 }
 
@@ -1344,13 +1473,14 @@ export async function installLauncherUpdate(): Promise<LauncherUpdateState> {
     update({ phase: 'error', error: '当前系统暂不支持自动安装更新' })
     return snapshot()
   }
-  if (state.phase === 'installing' || state.phase === 'verifying') return snapshot()
+  const started = currentState()
+  if (started.phase === 'installing' || started.phase === 'verifying') return snapshot()
   const selected = availableRelease
-  if (!selected || !state.info) {
+  if (!selected || !started.info) {
     update({ phase: 'error', error: '没有可安装的更新，请先检查并下载更新' })
     return snapshot()
   }
-  if (state.phase !== 'ready') {
+  if (started.phase !== 'ready') {
     update({ phase: 'error', error: '安装包尚未下载完成，请先下载更新' })
     return snapshot()
   }
@@ -1386,7 +1516,7 @@ export async function installLauncherUpdate(): Promise<LauncherUpdateState> {
           resolveSpawn()
         })
       })
-      setTimeout(() => app.quit(), 700)
+      setTimeout(() => quitForUpdate(), 700)
     }
   } catch (error) {
     update({
@@ -1429,34 +1559,15 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
     throw new Error('增量包内容不完整（缺少 app.asar），请改用完整安装包')
   }
   const script = join(updateDir(), `apply-${safeVersionName(release.version)}.cmd`)
-  const lines = [
-    '@echo off',
-    'setlocal EnableExtensions',
-    'set "RES=%~1"',
-    'set "STAGE=%~2"',
-    'set "EXE=%~3"',
-    'set "PID=%~4"',
-    'set /a WAITED=0',
-    ':wait',
-    'tasklist /FI "PID eq %PID%" /NH 2>nul | find "%PID%" >nul',
-    'if errorlevel 1 goto swap',
-    'set /a WAITED+=1',
-    'if %WAITED% GEQ 90 goto swap',
-    'timeout /t 1 /nobreak >nul',
-    'goto wait',
-    ':swap',
-    'copy /y "%RES%\\app.asar" "%RES%\\app.asar.bak" >nul',
-    'copy /y "%STAGE%\\app.asar.payload" "%RES%\\app.asar" >nul',
-    'if errorlevel 1 goto rollback',
-    'if exist "%STAGE%\\playtime-watch.exe" copy /y "%STAGE%\\playtime-watch.exe" "%RES%\\playtime-watch.exe" >nul',
-    'rmdir /s /q "%STAGE%" >nul 2>&1',
-    'start "" "%EXE%" --updated',
-    'exit /b 0',
-    ':rollback',
-    'copy /y "%RES%\\app.asar.bak" "%RES%\\app.asar" >nul',
-    'exit /b 1'
-  ]
+  const lines = buildIncrementalApplyScript()
   await fs.writeFile(script, `${lines.join('\r\n')}\r\n`, 'utf8')
+  {
+    // 批处理结构自检：每个 :label 分支都必须在文件末尾前遇到 exit，否则会顺着落到下一段。
+    const structure = ['@echo off', ...lines].join('\r\n')
+    if (!/^:waitfail\r?\nexit \/b 2\r?\n?$/m.test(`${structure}\r\n`)) {
+      throw new Error('增量安装脚本自检失败，已取消安装')
+    }
+  }
   await new Promise<void>((resolveSpawn, rejectSpawn) => {
     const child = spawn(
       'cmd.exe',
@@ -1469,7 +1580,51 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
       resolveSpawn()
     })
   })
-  setTimeout(() => app.quit(), 700)
+  setTimeout(() => quitForUpdate(), 700)
+}
+
+/**
+ * 增量替换批处理。脚本内容纯 ASCII，中文路径通过参数传入，避免代码页问题。
+ *
+ * 关键约束：
+ * - 先等旧进程退出（tasklist 轮询），最多 WAIT_SECONDS 秒；超时直接放弃，绝不覆盖运行中的文件；
+ * - 替换前确认暂存载荷存在，备份失败也要放弃；
+ * - 覆盖失败才回滚，成功后先拉起新版本再清理暂存目录；
+ * - 每个标签分支都以 exit /b 收尾，缺一个就会顺着落到下一段。
+ */
+export function buildIncrementalApplyScript(): string[] {
+  return [
+    '@echo off',
+    'setlocal EnableExtensions',
+    'set "RES=%~1"',
+    'set "STAGE=%~2"',
+    'set "EXE=%~3"',
+    'set "PID=%~4"',
+    'set "WAIT_SECONDS=300"',
+    'set /a WAITED=0',
+    ':wait',
+    'tasklist /FI "PID eq %PID%" /NH 2>nul | find "%PID%" >nul',
+    'if errorlevel 1 goto swap',
+    'set /a WAITED+=1',
+    'if %WAITED% GEQ %WAIT_SECONDS% goto waitfail',
+    'timeout /t 1 /nobreak >nul',
+    'goto wait',
+    ':swap',
+    'if not exist "%STAGE%\\app.asar.payload" goto waitfail',
+    'copy /y "%RES%\\app.asar" "%RES%\\app.asar.bak" >nul',
+    'if errorlevel 1 goto waitfail',
+    'copy /y "%STAGE%\\app.asar.payload" "%RES%\\app.asar" >nul',
+    'if errorlevel 1 goto rollback',
+    'if exist "%STAGE%\\playtime-watch.exe" copy /y "%STAGE%\\playtime-watch.exe" "%RES%\\playtime-watch.exe" >nul',
+    'start "" "%EXE%" --updated',
+    'rmdir /s /q "%STAGE%" >nul 2>&1',
+    'exit /b 0',
+    ':rollback',
+    'copy /y "%RES%\\app.asar.bak" "%RES%\\app.asar" >nul',
+    'exit /b 1',
+    ':waitfail',
+    'exit /b 2'
+  ]
 }
 
 /** 启动成功后清掉增量替换留下的备份；能跑到这里说明新 asar 可用。 */

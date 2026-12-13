@@ -54,7 +54,18 @@ export async function externalMinecraftRoots(
 }
 
 /**
- * 从外部启动器目录复用单个文件：优先硬链接，跨卷退化为复制。
+ * 复用来源里除 versions/libraries/assets 之外的游戏文件（mods、资源包、给模组用的配置）
+ * 必须复制：别的启动器把这类文件原地覆盖写（另存为、下载同名同版本的固定命名包）时，
+ * 硬链接会让两边的文件同时变坏。只有由版本清单（sha1+url）管理的文件才适合硬链接。
+ */
+const CORE_DIR_PREFIXES = ['versions/', 'libraries/', 'assets/']
+
+function sharableByLink(normalized: string): boolean {
+  return CORE_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+}
+
+/**
+ * 从外部启动器目录复用单个文件：核心版本文件优先硬链接，其余文件一律复制；跨卷自动退回复制。
  * 提供 size 时先校验大小；提供 sha1 时再校验哈希，避免复用损坏文件。
  */
 export async function reuseExternalFile(
@@ -78,6 +89,10 @@ export async function reuseExternalFile(
       }
       await fs.mkdir(dirname(destination), { recursive: true })
       await fs.rm(destination, { force: true }).catch(() => undefined)
+      if (!sharableByLink(normalized)) {
+        await fs.copyFile(source, destination)
+        return true
+      }
       try {
         await fs.link(source, destination)
       } catch {

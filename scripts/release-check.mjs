@@ -8,7 +8,7 @@
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 
 const releaseMode = process.argv.includes('--release')
 const failures = []
@@ -66,14 +66,38 @@ if (releaseMode) {
 
   if (existsSync(installer) && existsSync(manifestPath)) {
     const digest = createHash('sha256').update(readFileSync(installer)).digest('hex')
+    const installerSize = statSync(installer).size
     const manifest = JSON.parse(read(manifestPath))
     const declared = manifest?.sha256 || manifest?.installer?.sha256 || ''
     check('latest.json 的 SHA-256 与安装包一致', declared === digest, declared ? `清单=${declared.slice(0, 12)}… 实际=${digest.slice(0, 12)}…` : '清单缺少 sha256')
+    // 清单版本/大小不匹配时，客户端会拒绝这份更新或提示错误版本，和哈希一样必须拦住。
+    check(
+      'latest.json 的 version 与 package.json 一致',
+      manifest?.version === version,
+      `清单=${manifest?.version ?? '未找到'}`
+    )
+    const declaredSize = manifest?.size ?? manifest?.installer?.size
+    check(
+      'latest.json 的 size 与安装包一致',
+      declaredSize === installerSize,
+      declaredSize == null ? '清单缺少 size' : `清单=${declaredSize} 实际=${installerSize}`
+    )
+    const declaredUrl = String(manifest?.url ?? manifest?.installer?.url ?? '')
+    check(
+      'latest.json 的下载地址指向本版本',
+      declaredUrl.includes(encodeURIComponent(version)) || declaredUrl.includes(version),
+      declaredUrl || '清单缺少 url'
+    )
     const incremental = `release/incremental-${version}.zip`
+    const incrementalDeclared = Boolean(manifest?.incremental)
     if (existsSync(incremental)) {
       const incDigest = createHash('sha256').update(readFileSync(incremental)).digest('hex')
       const incDeclared = manifest?.incremental?.sha256 || ''
       check('增量包 SHA-256 与 latest.json 一致', incDeclared === incDigest, incDeclared ? `清单=${incDeclared.slice(0, 12)}… 实际=${incDigest.slice(0, 12)}…` : '清单缺少 incremental.sha256')
+    } else if (incrementalDeclared) {
+      // 清单声明了增量包却没有文件：发布会 404，客户端会反复尝试失败。
+      failures.push('latest.json 声明了 incremental，但增量包文件不存在')
+      console.log('  ✗ latest.json 声明了 incremental，但增量包文件不存在')
     } else {
       warnings.push('未找到增量包；如果本次发布不提供增量更新，可忽略。')
     }

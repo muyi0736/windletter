@@ -1,12 +1,13 @@
 import { promises as fs } from 'node:fs'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { hashFile } from './contentCache'
 import { CancellationError } from './net'
 
 /**
  * 整合包安装前复用本机其他实例里的同名文件。
- * 只接受 basename + size 完全一致、且 SHA1 校验通过的候选；命中后优先硬链接，
- * 跨卷或文件系统不支持时退回复制。任何复用失败都只是回到下载流程，不会让安装失败。
+ * 只接受 basename + size 完全一致、且 SHA1 校验通过的候选；命中后按文件类型决定放置方式：
+ * 版本清单管理的核心文件优先硬链接，mods/资源包等可被原地改写的文件一律复制。
+ * 任何复用失败都只是回到下载流程，不会让安装失败。
  */
 export interface PackReuseJob {
   destination: string
@@ -45,6 +46,24 @@ const MAX_SCAN_FILES = 60_000
 const MAX_DEPTH = 2
 const REUSE_ROOT_LIMIT = 240
 const SHA1 = /^[0-9a-f]{40}$/i
+
+/** 只有这些目录来自版本清单（sha1 固定、下载后不再改动），共享 inode 才安全。 */
+const CORE_DIR_PREFIXES = ['versions/', 'libraries/', 'assets/']
+
+/**
+ * 目标在游戏目录内的哪些位置可以硬链接。
+ * 整合包安装时 mods 等在 version/config/integrations/integrations/<包>/mods 下会被游戏和工作台改写，
+ * 和来源实例共享 inode 会互相污染，所以只有核心目录走硬链接；其余一律复制。
+ */
+export function sharableByLink(destination: string, baseDir?: string | null): boolean {
+  let rel = destination
+  if (baseDir) {
+    const relPath = relative(resolve(baseDir), resolve(destination))
+    if (relPath && !relPath.startsWith('..') && !isAbsolute(relPath)) rel = relPath
+  }
+  const normalized = rel.replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').toLowerCase()
+  return CORE_DIR_PREFIXES.some((prefix) => normalized.startsWith(prefix))
+}
 
 function keyOf(name: string, size: number): string {
   return `${process.platform === 'win32' ? name.toLowerCase() : name}\0${size}`
@@ -127,7 +146,8 @@ async function place(
   source: string,
   destination: string,
   sha1: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  baseDir: string | null
 ): Promise<boolean> {
   try {
     await fs.mkdir(dirname(destination), { recursive: true })
@@ -136,11 +156,13 @@ async function place(
     return false
   }
 
-  try {
-    await fs.link(source, destination)
-    return true
-  } catch {
-    /* 跨卷、权限或文件系统不支持硬链接时退回复制 */
+  if (sharableByLink(destination, baseDir)) {
+    try {
+      await fs.link(source, destination)
+      return true
+    } catch {
+      /* 跨卷、权限或文件系统不支持硬链接时退回复制 */
+    }
   }
 
   try {
@@ -160,6 +182,8 @@ async function place(
 export async function reuseLocalPackFiles(options: {
   jobs: PackReuseJob[]
   roots: string[]
+  /** 目标游戏目录；用于判断目标文件是否属于可安全硬链接的核心目录。 */
+  baseDir?: string | null
   signal: AbortSignal
   onProgress?: (progress: PackReuseProgress) => void
 }): Promise<PackReuseResult> {
@@ -244,6 +268,7 @@ export async function reuseLocalPackFiles(options: {
   emit(0)
   const hashCache = new Map<string, Promise<string | null>>()
   let checked = 0
+  const baseDir = options.baseDir ?? null
   for (const job of pending) {
     if (options.signal.aborted) throw new CancellationError()
     const target = normalized(job.destination)
@@ -262,7 +287,7 @@ export async function reuseLocalPackFiles(options: {
       const digest = await hashing
       if (options.signal.aborted) throw new CancellationError()
       if (!digest || digest.toLowerCase() !== job.sha1.toLowerCase()) continue
-      if (await place(candidate.path, job.destination, job.sha1, options.signal)) {
+      if (await place(candidate.path, job.destination, job.sha1, options.signal, baseDir)) {
         result.reused += 1
         result.reusedBytes += job.size
         break

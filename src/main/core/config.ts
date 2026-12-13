@@ -2,7 +2,7 @@ import { app, safeStorage } from 'electron'
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { promises as fs } from 'node:fs'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import os from 'node:os'
 import { BUNDLED_CURSEFORGE_API_KEY, DEFAULT_UPDATE_FEED } from './buildSecrets'
 import type {
@@ -85,7 +85,15 @@ export function getDefaultGameDir(): string {
   const override = process.env.WINDLETTER_GAME_DIR?.trim()
   if (override) return override
   const packaged = typeof app?.isPackaged === 'boolean' ? app.isPackaged : true
-  if (!packaged) return join(app.getPath('appData'), '.minecraft')
+  // 只读 app.isPackaged 是安全的；但 app.getPath 要求 ready 之后才可用（单元测试里没有 Electron），
+  // 所以取不到就退回 userData 同级目录，绝不让默认设置因为环境问题抛错。
+  if (!packaged) {
+    try {
+      return join(app.getPath('appData'), '.minecraft')
+    } catch {
+      return join(dirname(getConfigDir()), '.minecraft')
+    }
+  }
   return join(getConfigDir(), 'minecraft')
 }
 
@@ -178,19 +186,25 @@ function sanitizeVersionFolders(list: unknown[], fallback: string[]): string[] {
 }
 
 function sanitizeSettings(input: Partial<LauncherSettings>, base: LauncherSettings): LauncherSettings {
-  const merged = { ...base, ...input }
+  // 调用方（含手改过的 config.json）不一定给对象，字段类型也不可信，
+  // 所以下面每个数组在用之前先确认真是数组，坏数据一律回落到 base。
+  const patch: Partial<LauncherSettings> =
+    input && typeof input === 'object' && !Array.isArray(input) ? input : {}
+  const merged = { ...base, ...patch }
   return {
     theme: THEMES.includes(merged.theme) ? merged.theme : base.theme,
     accent: ACCENTS.includes(merged.accent) ? merged.accent : base.accent,
     uiPreset: merged.uiPreset === 'lunar' ? 'lunar' : 'classic',
     homeLayout: merged.homeLayout === 'classic' ? 'classic' : 'simple',
     backgroundImages: (() => {
-      const legacy = (input as Partial<LauncherSettings> & { backgroundImage?: unknown }).backgroundImage
-      const raw = Array.isArray(input.backgroundImages)
-        ? input.backgroundImages
+      const legacy = (patch as Partial<LauncherSettings> & { backgroundImage?: unknown }).backgroundImage
+      const raw = Array.isArray(patch.backgroundImages)
+        ? patch.backgroundImages
         : typeof legacy === 'string'
           ? [legacy]
-          : base.backgroundImages
+          : Array.isArray(base.backgroundImages)
+            ? base.backgroundImages
+            : []
       const names: string[] = []
       for (const value of raw) {
         if (
@@ -223,12 +237,16 @@ function sanitizeSettings(input: Partial<LauncherSettings>, base: LauncherSettin
               .map((folder) => resolve(folder.trim()))
           )
         ].slice(0, 20)
-      : base.localPackFolders,
+      : Array.isArray(base.localPackFolders)
+        ? base.localPackFolders
+        : [],
     cacheLimitMb: clamp(merged.cacheLimitMb, 0, 65536, base.cacheLimitMb),
     gameDir: typeof merged.gameDir === 'string' && merged.gameDir.trim() ? merged.gameDir.trim() : base.gameDir,
     versionFolders: Array.isArray(merged.versionFolders)
       ? sanitizeVersionFolders(merged.versionFolders, base.versionFolders)
-      : base.versionFolders,
+      : Array.isArray(base.versionFolders)
+        ? base.versionFolders
+        : [],
     javaPath: typeof merged.javaPath === 'string' && merged.javaPath.trim() ? merged.javaPath.trim() : null,
     autoJava: Boolean(merged.autoJava),
     maxMemoryMb: clamp(merged.maxMemoryMb, 512, 32768, base.maxMemoryMb),
@@ -305,6 +323,30 @@ function sanitizeSettings(input: Partial<LauncherSettings>, base: LauncherSettin
   }
 }
 
+/**
+ * 把磁盘上读到的（可能来自旧版本、被手改或损坏的）配置整理成可信的 settings 对象。
+ * 纯函数：不碰文件系统、不依赖已加载的全局 state，便于直接测试。
+ * 任何越界值都会被夹到合法范围，未知字段被丢弃，缺失字段回落到默认值。
+ */
+export function sanitizeSettingsInput(input: unknown, base: LauncherSettings): LauncherSettings {
+  return sanitizeSettings(input as Partial<LauncherSettings>, base)
+}
+
+/**
+ * 账户令牌在写盘时加密；迁移前的旧明文会原样保留 id/uuid，仅令牌被重新封装。
+ * 传入的是内存里已解密的账号，所以必须返回新数组，不能原地改（否则内存里的明文被二次加密）。
+ */
+export function sealAccountTokens(
+  accounts: readonly StoredAccount[],
+  seal: (value: string) => string = sealToken
+): StoredAccount[] {
+  return accounts.map((account) => ({
+    ...account,
+    accessToken: account.accessToken ? seal(account.accessToken) : '',
+    refreshToken: account.refreshToken ? seal(account.refreshToken) : undefined
+  }))
+}
+
 export async function loadConfig(): Promise<void> {
   configPath = join(getConfigDir(), 'config.json')
   const defaults = defaultSettings()
@@ -357,7 +399,7 @@ export async function loadConfig(): Promise<void> {
       : accounts[0]?.id ?? null
 
   data = {
-    settings: sanitizeSettings(parsed.settings ?? {}, defaults),
+    settings: sanitizeSettingsInput(parsed.settings ?? {}, defaults),
     accounts,
     activeAccountId: activeId,
     versionStats:
@@ -375,14 +417,10 @@ function requireData(): ConfigData {
 async function persist(): Promise<void> {
   if (!data) return
   if (process.env.WINDLETTER_NO_CONFIG_WRITE === '1') return
-  // 构建注入的共享 key 不落盘成明文；用户自填 key 仍保留在本地配置。
+  // 构建注入的共享 key 不落盘成明文；用户自填的 key 仍保留在本地配置。
   const snapshot = {
     ...data,
-    accounts: data.accounts.map((account) => ({
-      ...account,
-      accessToken: sealToken(account.accessToken),
-      refreshToken: account.refreshToken ? sealToken(account.refreshToken) : undefined
-    })),
+    accounts: sealAccountTokens(data.accounts),
     settings: {
       ...data.settings,
       curseForgeApiKey:
@@ -392,12 +430,16 @@ async function persist(): Promise<void> {
     }
   }
   const next = JSON.stringify(snapshot, null, 2)
-  saveQueue = saveQueue.then(async () => {
-    await fs.mkdir(getConfigDir(), { recursive: true })
-    const tmp = `${configPath}.tmp`
-    await fs.writeFile(tmp, next, 'utf8')
-    await fs.rename(tmp, configPath)
-  })
+  // 单次写入失败（磁盘满、权限、杀毒锁）只影响这一次：队列先恢复成已完成状态，
+  // 否则 saveQueue 会停在 rejected 上，之后所有 persist() 都被跳过，设置静默丢失。
+  saveQueue = saveQueue
+    .catch(() => undefined)
+    .then(async () => {
+      await fs.mkdir(getConfigDir(), { recursive: true })
+      const tmp = `${configPath}.tmp`
+      await fs.writeFile(tmp, next, 'utf8')
+      await fs.rename(tmp, configPath)
+    })
   return saveQueue
 }
 
