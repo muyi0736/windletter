@@ -1,4 +1,4 @@
-﻿# 月月月启动器 · 接手基线验证与代码审查报告
+# 月月月启动器 · 接手基线验证与代码审查报告
 
 - 仓库：`D:\agent开发喵\CyanCraft-Launcher`（分支 `public-clean`，HEAD `1d69713 发布：0.60.80 版本与说明`）
 - 版本：`0.60.80`（package.json）
@@ -58,6 +58,19 @@
 
 复验：改完后 `npm run typecheck`（node + web 两套）、`npm test`(54/54)、`npm run release:check`、`npm run test:download-log`、`npx electron-vite build`、`smoke-start` 全部重跑通过。
 
+### 3.1 后续两轮（2026-12-13 / 12-14）
+
+| 时间 | 内容 | 结果 |
+|---|---|---|
+| 12-13 | 增量包缺失改为中止发布；`app:open-path` / `app:reveal-path` 加 `shellPaths.ts` 白名单；`launcher.ts` 的 `terminateProcess` 加 `processGuard.ts` 命令行校验；内存回收加 `memoryTargets.ts` 收窄 | 单测 54 → 81 例（8 文件） |
+| 12-13 | asar 完整性校验与增量更新的开关收敛到 `build/update-capability.json` 的 `asarSwap` 一个来源，`dist.mjs` 生成临时 electron-builder 配置 | `release:check` 新增 3 条配对断言 |
+| 12-13 | 为保住增量而尝试「增量替换后重算 asar 头哈希并写回 exe 资源」 | 链路能跑通，但实测发现当前包 asar 头部无 integrity 块、保护强度低于预期，**未采用**，改动已丢弃；最终选择保留增量、关闭全局校验 |
+| 12-14 | 内存专项：最小化/隐藏时主动回收；设置页新增「查看内存构成」；`backgroundThrottling: true` | 见下条实测 |
+
+**内存实测（2026-12-14）推翻了早期报告的一条建议。** 早期《全面审查报告》写"空闲 613 MB、重操作后 1.57 GB"，并建议"重操作结束后主动调用 `releaseMemory`"。CDP 实测显示：渲染层 JS 堆仅 **6.2 MB**、DOM 606 节点、0 canvas、WebGL 走 Intel D3D11 硬件加速；强制 GC + 内存压力 + 对自身全部进程 `EmptyWorkingSet`，合计只回收 **4 MB**。也就是说那 520–600 MB 是活跃工作集而非垃圾，"主动回收"在这个场景里最多回收个位数 MB，该建议**已证伪、未采用**。
+
+真正有效的是窗口不可见 1.5 秒后回收：实测 521 MB → 最小化后 **10 MB** → 恢复后 124 MB（私有提交仍 314 MB，属工作集换页而非真正释放）。详见交接手册第 09 节。
+
 ---
 
 ## 4. 发现的问题（按优先级）
@@ -68,12 +81,13 @@
 - 交接文档第 01 节写的"本地 latest.json 是 0.60.55"对当前机器已不成立——现在连产物都没有。
 - 建议：① 出包一律走 GitHub Actions 或一台有键的机器；② `dist.mjs` 缺键时打印可执行的指引；③ `release-check` 区分"没有产物"和"产物不一致"，避免 CI 误判。
 
-### P1 · 越界动作一：内存优化会对**全系统**进程 `EmptyWorkingSet`
+### P1 · 越界动作一：内存优化会对**全系统**进程 `EmptyWorkingSet`（已收窄，2026-12-13）
 - `src/main/core/memoryOptimize.ts:50`：`Get-Process | ForEach-Object { ... EmptyWorkingSet($_.Handle) ... }`，遍历系统所有进程，拿不到的句柄被 `catch {}` 吞掉。
 - 另有一条"提权深度清理"：`src/main/index.ts:1116` `app:release-memory-elevated` 会写 `%TEMP%\windletter-memory\memory-elevated.ps1` 并以管理员执行 `NtSetSystemInformation` 清 standby list / working set。
 - 触发面：设置页"深度清理"（`releaseMemory('system')`）、启动前优化（`launcher.ts`，默认关闭）。
 - 影响：把别的应用的工作集也清空，表现为全系统短时卡顿；用户没被告知这是"动别人内存"。
-- 建议：收窄到"启动器自身 + 本次启动的游戏进程"，或只保留 `releaseMemory('app')`；提权路径要显式确认。
+- **处理**：新增 `src/main/core/memoryTargets.ts`（`selectMemoryTargets`），只回收当前用户交互会话里的启动器自身、`javaw/java`、Minecraft 工具进程，跳过会话 0 与 `PROTECTED_NAMES` 里的系统进程；进程快照读不到时回退到仅回收自身，绝不退回全系统。设置页文案同步改为"本用户的启动器与游戏进程"。提权深度清理保留（用户显式点击才触发），未再放宽。
+- 余留：`app:release-memory-elevated` 仍清 standby list，属于显式操作，未做进一步限制。
 
 ### P1 · 越界动作二：结束游戏按 PID 直接 `taskkill /t /f`
 - 现状：`running-game:stop` → `runningGame.ts` 的 `stopRunningGame()`，先用 `matchesGame()` 校验（命令行含 gameDir 或 versionId，或镜像名是 `java(w).exe`）再杀；`launcher.ts:722` 的 `terminateProcess` 则直接对会话里的 pid 执行 `taskkill /t /f`，没有任何校验。
