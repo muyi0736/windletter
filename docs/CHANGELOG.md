@@ -2,7 +2,7 @@
 
 [返回 README](../README.md)
 
-当前项目版本 0.60.81（本地构建，待发布；公开版为 v0.60.80）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
+当前项目版本 0.60.81（已发布 GitHub Release v0.60.81；上一公开版为 v0.60.80）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
 
 > 本文件保留各版本的功能说明与实测记录，方便回溯；README 只保留当前能力概览。记录按写入时的原文保存，顺序不完全按版本排列。
 
@@ -13,6 +13,7 @@
   **发布链**：增量包缺失改为报错中止（`make-update-manifest.mjs` 找不到 `win-unpacked/resources/app.asar` 直接 exit 1；`release.yml` 找不到增量 zip 也 exit 1）；asar 完整性开关收敛到 `build/update-capability.json` 的 `asarSwap` 单一来源，`dist.mjs` 按它生成临时 electron-builder 配置（schema 只收布尔值，`${env.X}` 会失败）；为使 `release:check` 的版本断言可用，修正清单脚本读取 asar 版本的方式（asar 不是 ZIP，原用 AdmZip 永远读不到）。当前 `asarSwap=true`（保留增量，关闭内嵌校验）。
   **稳定性**：配置写入队列在单次失败后不再永久 rejected（`ai.ts`/`servers.ts`）；切源时用序号丢弃过期清单响应（`store.ts`）；账户弹窗卸载时取消轮询并清定时器；硬链接改复制避免缓存被游戏内原地改写污染。
   **测试**：单测 54 → 81 例（8 文件），新增配置迁移、更新策略、更新脚本、ZIP 路径安全与解压、shell 路径白名单、内存目标、进程校验等样本。`shellPaths`/`memoryTargets` 等策略模块均为纯函数。
+  已发布 GitHub Release v0.60.81（Actions `49522857889`，源码 `d10ab34`）：公开资产 `Yueyueyue-Launcher-0.60.81-setup.exe` 124,042,686 B，SHA-256 `e568692d345d2f18f0b07ecf5c06c94e43188af336c8c013d3626be13e1a4120`；`latest.json` 2,004 B，SHA-256 `ea1eee9b48c35a82295a88ffe28b9b8dd61a9419b80e4b94b7b9ff247cc9b0fe`；增量包 `incremental-0.60.81.zip` 7,797,858 B，SHA-256 `9cb58d4a07ebf78560292dcecab40775e53c423e34f313dd6906e6289fec1513`。
 
 - **0.60.80 · KubeJS 索引构建移到 utilityProcess** — 索引的 jar 扫描、配方/标签解析放到独立 worker，读取完成后进程退出；主进程只负责进度转发和加载索引供搜索。0.60.79 的体检 worker 继续保留。FTB Skies 2 冷构建约 23.8 秒，文件缓存热后约 11.2 秒；索引本身仍需在主进程加载供搜索（构建后主进程私有提交约 270 MB），关闭 KubeJS 工坊时会释放索引。下一步是把搜索也放进 worker，避免把整份索引搬回主进程。未发布。
 - **0.60.79 · 体检扫描移到 utilityProcess** — 模组 jar 扫描从主进程移到独立 utilityProcess，工作进程空闲 60 秒后退出；主进程保留编排、缓存和结果，不再承担 AdmZip 扫描堆。FTB Skies 2（435 模组）实测：第一次体检 5.8 秒、第二次 115 ms（工作进程内元数据缓存）；扫描期间总峰值约 1.1 GB，工作进程退出后回落到约 76 MB 工作集 / 416 MB 私有提交（含 GPU 进程）。开发环境或 worker 缺失时自动退回主进程扫描。未发布。
