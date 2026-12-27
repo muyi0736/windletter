@@ -4,7 +4,25 @@ import { promises as fs } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { Agent, setGlobalDispatcher } from 'undici'
 import { hashFile, linkFromCache, storeInCache } from './contentCache'
+
+/**
+ * 原版资产/运行库是数千个几 KB 的小对象。默认调度器空闲连接 4 秒就回收，
+ * 高并发下每个小文件都要重新握手，延迟吃掉全部带宽。这里放宽连接池与
+ * keep-alive，让同一 host 的 socket 持续复用；只影响连接复用，不改变限速/重试。
+ */
+setGlobalDispatcher(
+  new Agent({
+    connections: 64,
+    pipelining: 1,
+    keepAliveTimeout: 10_000,
+    keepAliveMaxTimeout: 60_000,
+    // 部分设备/运营商的 IPv6 路由是坏的：连接会一直挂到超时，表现为大量 0 B 卡死。
+    // happy-eyeballs 让 IPv6 尝试 300ms 无响应就并行回退 IPv4。
+    connect: { timeout: 15_000, autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 300 }
+  })
+)
 
 export let USER_AGENT = 'WindletterLauncher/dev'
 
@@ -516,10 +534,15 @@ function isSplitFriendly(url: string): boolean {
 function hostLimitFor(url: string, requested = HOST_CONCURRENCY): number {
   try {
     const host = new URL(url).hostname.toLowerCase()
+    // BMCLAPI 的 429 风险来自对大文件做 Range 分片（isSplitFriendly 已禁用）。
+    // 资产/运行库是数千个独立小对象，瓶颈是每请求延迟而非带宽，8 路会把
+    // 4829 个小文件拖到几十分钟；放宽到 32 路并行小请求。
+    if (host === 'bmclapi2.bangbang93.com') {
+      return Math.min(requested, 32)
+    }
     if (
       host === 'github.com' ||
       host.endsWith('githubusercontent.com') ||
-      host === 'bmclapi2.bangbang93.com' ||
       host === 'modrinth.com' ||
       host.endsWith('.modrinth.com') ||
       host === 'optifine.net'
@@ -533,10 +556,23 @@ function hostLimitFor(url: string, requested = HOST_CONCURRENCY): number {
 }
 
 /**
+ * 按单连接实测吞吐收敛并发。CDN 对同一 IP 的并行连接会限速：
+ * 慢网络上开 64 路反而让每条连接被压到几十 KB/s 并频繁停滞。
+ * 测速低时减少并行路数，让每条连接拿到更多带宽、减少停滞换源。
+ */
+export function adaptiveConcurrency(requested: number, probeBps: number | null): number {
+  if (probeBps == null || probeBps <= 0) return requested
+  if (probeBps < 150 * 1024) return Math.min(requested, 8)
+  if (probeBps < 400 * 1024) return Math.min(requested, 16)
+  if (probeBps < 1024 * 1024) return Math.min(requested, 32)
+  return requested
+}
+
+/**
  * 大文件把尾部约 4–12 MB 单独切成 1.5 MB 小分片，其余部分保持较大分片。
  * 合并时按顺序拼接，因此小分片只在尾部，不改变文件内容顺序。
  */
-function multiSourceLayout(size: number): Array<{ start: number; length: number }> {
+function multiSourceLayout(size: number, headScale = 1): Array<{ start: number; length: number }> {
   if (size < MULTI_TAIL_MIN_SIZE) {
     const count = segmentCount(size)
     const base = Math.floor(size / count)
@@ -552,7 +588,7 @@ function multiSourceLayout(size: number): Array<{ start: number; length: number 
   const headBytes = size - tailBytes
   const large = size >= MULTI_HEAD_LARGE_SIZE
   const headTarget = large ? MULTI_HEAD_TARGET_LARGE_BYTES : MULTI_HEAD_TARGET_BYTES
-  const headMax = large ? MULTI_HEAD_MAX_LARGE : MULTI_HEAD_MAX
+  const headMax = Math.max(4, Math.round((large ? MULTI_HEAD_MAX_LARGE : MULTI_HEAD_MAX) * headScale))
   const headCount = Math.min(
     headMax,
     Math.max(8, Math.ceil(headBytes / headTarget))
@@ -1104,7 +1140,11 @@ async function downloadFileMultiSource(
       .join('，')}`
   )
 
-  const layout = multiSourceLayout(size)
+  // 所有线路都慢（被限速）时： fewer 大分片 + 关闭"慢就换源"。
+  // 两条 equally 慢的线路之间来回换源只会重置进度、空转（日志里大量 slow-switch）。
+  const bestKnownSpeed = knownSpeeds.length ? Math.max(...knownSpeeds) : 0
+  const throttledLink = bestKnownSpeed > 0 && bestKnownSpeed < 400 * 1024
+  const layout = multiSourceLayout(size, throttledLink ? 0.25 : 1)
   const count = layout.length
   const lengths = layout.map((range) => range.length)
   const starts = layout.map((range) => range.start)
@@ -1132,7 +1172,12 @@ async function downloadFileMultiSource(
   const segmentPath = (index: number): string => `${part}.seg${index}`
   const dead = new Set<number>()
   const groupAbort = new AbortController()
-  const slowBps = options.slowSegmentBps ?? MULTI_SLOW_BPS
+  const slowBps = throttledLink ? 0 : (options.slowSegmentBps ?? MULTI_SLOW_BPS)
+  if (throttledLink) {
+    console.info(
+      `[net] 线路被限速（最快 ${Math.round(bestKnownSpeed / 1024)}KB/s）：改用少量大分片并停止慢速换源`
+    )
+  }
   const slowWindowMs = Math.max(1_000, options.slowSegmentWindowMs ?? MULTI_SLOW_WINDOW_MS)
 
   const nextAlive = (preferred: number): number => {
@@ -1535,7 +1580,9 @@ export async function downloadFile(
 
   for (const url of candidates) {
     let attempt = 0
-    const maxAttempts = DOWNLOAD_RETRIES + 1
+    // 几 KB 的小对象不值得在同一条坏线路上重试多次：最多再试一次就换源。
+    const smallObject = options.size != null && options.size < 1024 * 1024
+    const maxAttempts = smallObject ? Math.min(2, DOWNLOAD_RETRIES + 1) : DOWNLOAD_RETRIES + 1
     while (attempt < maxAttempts) {
       if (options.signal?.aborted) throw new CancellationError()
       let releaseHost: (() => void) | null = null
@@ -1610,7 +1657,8 @@ export async function downloadFile(
         const host = hostOf(url)
         if (host) releaseHost = await acquireHost(host, hostLimitFor(url, options.hostConcurrency ?? HOST_CONCURRENCY))
         if (options.signal?.aborted) throw new CancellationError()
-        stall = createStallGuard()
+        // 6 KB 的文件正常 1 秒内传完；20 秒停滞阈值会让坏线路把整批小文件拖死。
+        stall = createStallGuard(smallObject ? 5_000 : STALL_TIMEOUT)
 
         const signals: AbortSignal[] = [AbortSignal.timeout(FILE_TIMEOUT), stall.signal]
         if (options.signal) signals.push(options.signal)
@@ -1703,6 +1751,8 @@ export async function downloadFile(
           break
         }
         lastError = friendlyError(err, url)
+        // 404/403/410 是源站明确拒绝，重试同一条线路没有意义，立即换源。
+        if (smallObject && /HTTP 4(04|03|10)/.test(lastError.message)) break
         options.trace?.({
           type: 'retry',
           host: hostOf(url) ?? '未知线路',

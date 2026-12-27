@@ -22,7 +22,7 @@ import { installLoaderProfile } from './loaders'
 import { installVanillaVersion } from './installer'
 import { ensureJavaForVersion } from './java'
 import { getVersionEntry, getVersionJson } from './mojang'
-import { CancellationError } from './net'
+import { adaptiveConcurrency, CancellationError } from './net'
 import { cleanupFailedPackVersions, listVersionFolderNames } from './packCleanup'
 import { collectPackReuseRoots, reuseLocalPackFiles } from './packReuse'
 import { invalidateVersionCache } from './versions'
@@ -456,6 +456,7 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
       reportPack('准备整合包文件', 0)
       const packStartedAt = Date.now()
       let reusedFiles = 0
+      let bestProbeBps: number | null = null
       if (reuseJobs.length) {
         try {
           let instances: InstanceSummary[] = []
@@ -512,6 +513,7 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
               downloadLog?.probe(probe.host, 'ok', probe.bytesPerMs * 1000)
             }
             for (const job of jobs) job.urls = sortUrlsBySourceSpeed(job.urls, probes)
+            bestProbeBps = Math.max(...probes.map((p) => p.bytesPerMs * 1000))
           }
         } catch (error) {
           if (stageSignal.aborted || error instanceof CancellationError) {
@@ -527,9 +529,11 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
       let packProgressFloor = 0
       reportPack(downloadStage, 0, lastDetail)
       const downloadStartedAt = Date.now()
+      // 慢网络（CDN 限速）下收敛并发，避免 64 路把每条连接压到几十 KB/s。
+      const poolConcurrency = adaptiveConcurrency(options.concurrency, bestProbeBps)
       await runDownloadPool(jobs, {
-        concurrency: options.concurrency,
-        hostConcurrency: Math.min(64, Math.max(32, options.concurrency)),
+        concurrency: poolConcurrency,
+        hostConcurrency: Math.min(64, Math.max(16, poolConcurrency)),
         signal: stageSignal,
         log: downloadLog,
         onProgress: (detail) => {
