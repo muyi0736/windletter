@@ -2,12 +2,13 @@
 
 [返回 README](../README.md)
 
-当前项目版本 0.60.81（已发布 GitHub Release v0.60.81；上一公开版为 v0.60.80）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
+当前项目版本 0.60.82（待发布 GitHub Release v0.60.82；上一公开版为 v0.60.81）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
 
 > 本文件保留各版本的功能说明与实测记录，方便回溯；README 只保留当前能力概览。记录按写入时的原文保存，顺序不完全按版本排列。
 
 ## 近期重点
 
+- **0.60.82 · 慢网络下载修复** — 针对"本机正常、其他设备极慢"的实测诊断（慢设备单连接测速 233 KB/s、并发 64 时被 CDN 逐连接限速到 ~40 KB/s、多线路在两条同慢源间空转换源）：① **自适应并发**，按单连接测速收敛并行路数（<150KB/s→8、<400→16、<1MB/s→32），慢网络不再开高并发自我限速；② **限速模式**，所有线路测速 <400KB/s 时改用少量大分片并关闭"慢就换源"，停止重置进度的空转，真停滞仍由 stall 兜底；③ BMCLAPI 小对象并发 8→32（资产/运行库数千个几 KB 文件，瓶颈是每请求延迟）；④ 全局连接池 keep-alive 10s 复用 + happy-eyeballs（IPv6 300ms 无响应回退 IPv4，防坏路由挂死）；⑤ 小于 1MB 对象停滞阈值 20s→5s、404/403/410 立即换源不重试。验证：tsc 0 错误、单测 81/81、build 通过；真实 BMCLAPI 资产冒烟 200 且连接复用生效（818ms→262ms）。
 - **0.60.81 · 内存回收、越界收窄与发布链加固** — **内存**：窗口最小化或隐藏 1.5 秒后主动回收启动器自身工作集（只作用于自身 pid 与本次游戏进程）；实测同一构建空闲 611 MB → 最小化 6 秒后 12 MB → 恢复后 61 MB（私有提交仍约 314 MB，属工作集换页而非真正释放，不必按“省下 500 MB”宣传）。`backgroundThrottling` 显式开启。设置页新增「查看内存构成」，按进程列出工作集/峰值/私有内存。附 CDP 实测结论：渲染层 JS 堆仅 6.2 MB、DOM 606 节点、0 canvas、WebGL 走 Intel D3D11 硬件加速；强制 GC + 内存压力 + 对所有自身进程 `EmptyWorkingSet` 合计只回收 4 MB——早期报告“重操作后主动 releaseMemory”的建议对这台机器无效，已证伪。
   **越界收窄**：`app:open-path` / `app:reveal-path` 加白名单（配置/缓存/日志/游戏目录、各实例目录及其子目录、运行时目录，独立文件须精确命中）；`terminateProcess` 结束前先取命令行，需含本实例游戏目录或版本号，否则只认 `java(w).exe`；内存回收不再遍历全系统进程，只回收当前用户交互会话里的启动器与 Minecraft 工具进程（跳过会话 0 与系统关键进程），读不到快照时回退到仅回收自身。对应新增 `shellPaths.ts` / `processGuard.ts` / `memoryTargets.ts`。
   **发布链**：增量包缺失改为报错中止（`make-update-manifest.mjs` 找不到 `win-unpacked/resources/app.asar` 直接 exit 1；`release.yml` 找不到增量 zip 也 exit 1）；asar 完整性开关收敛到 `build/update-capability.json` 的 `asarSwap` 单一来源，`dist.mjs` 按它生成临时 electron-builder 配置（schema 只收布尔值，`${env.X}` 会失败）；为使 `release:check` 的版本断言可用，修正清单脚本读取 asar 版本的方式（asar 不是 ZIP，原用 AdmZip 永远读不到）。当前 `asarSwap=true`（保留增量，关闭内嵌校验）。
