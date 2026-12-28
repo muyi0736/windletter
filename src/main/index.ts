@@ -502,6 +502,19 @@ async function finalizeModpack(instance: InstanceSummary): Promise<{ instanceId:
   return { instanceId: instance.id }
 }
 
+/** 安装任务收尾：把"源站已删除被跳过"的警告随任务结果带给界面，用于弹提示。 */
+async function finalizeModpackTask(result: {
+  instance: InstanceSummary
+  warnings?: string[]
+}): Promise<{ instanceId: string; warnings: string[] }> {
+  const finalized = await finalizeModpack(result.instance)
+  const warnings = result.warnings ?? []
+  if (warnings.length > 0) {
+    for (const warning of warnings) console.warn(`[modpack] ${warning}`)
+  }
+  return { ...finalized, warnings }
+}
+
 function parseModrinthRequest(raw: unknown): ModrinthInstallRequest {
   if (!raw || typeof raw !== 'object') throw new Error('无效的整合包请求')
   const value = raw as Record<string, unknown>
@@ -2086,7 +2099,7 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
           signal,
           onProgress: progress
         })
-        return finalizeModpack(result.instance)
+        return finalizeModpackTask(result)
       }
     })
   })
@@ -2138,7 +2151,7 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
             signal,
             onProgress: progress
           })
-          return finalizeModpack(result.instance)
+          return finalizeModpackTask(result)
         }
         const result = await importInstalledPack({
           path: request.path,
@@ -2146,7 +2159,7 @@ $payload | ConvertTo-Json -Compress | Set-Content -Path $resultPath -Encoding UT
           signal,
           onProgress: progress
         })
-        return finalizeModpack(result.instance)
+        return finalizeModpackTask(result)
       }
     })
   })
@@ -2224,7 +2237,7 @@ function startModrinthPackInstall(request: ModrinthInstallRequest) {
             signal,
             onProgress: (info) => progress({ ...info, percent: 10 + info.percent * 0.9 })
           })
-          return finalizeModpack(result.instance)
+          return finalizeModpackTask(result)
         } finally {
           await fs.rm(archivePath, { force: true }).catch(() => undefined)
         }
@@ -2250,12 +2263,7 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
           signal,
           onProgress: progress
         })
-        const finalized = await finalizeModpack(result.instance)
-        // 源站已删除而被跳过的文件：进度里已提示，这里再带进任务结果，便于界面保留说明。
-        if (result.warnings?.length) {
-          for (const warning of result.warnings) console.warn(`[modpack] ${warning}`)
-        }
-        return { ...finalized, warnings: result.warnings ?? [] }
+        return finalizeModpackTask(result)
       }
     })
   }
@@ -2373,7 +2381,7 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
               signal,
               onProgress: (info) => progress({ ...info, percent: 10 + info.percent * 0.9 })
             })
-            return finalizeModpack(result.instance)
+            return finalizeModpackTask(result)
           } finally {
             await fs.rm(archivePath, { force: true }).catch(() => undefined)
           }

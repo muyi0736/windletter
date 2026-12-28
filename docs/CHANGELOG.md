@@ -2,12 +2,13 @@
 
 [返回 README](../README.md)
 
-当前项目版本 0.60.90（待发布 GitHub Release v0.60.90；上一公开版为 v0.60.89）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
+当前项目版本 0.60.91（待发布 GitHub Release v0.60.91；上一公开版为 v0.60.90）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
 
 > 本文件保留各版本的功能说明与实测记录，方便回溯；README 只保留当前能力概览。记录按写入时的原文保存，顺序不完全按版本排列。
 
 ## 近期重点
 
+- **0.60.91 · 缺失模组安装完成后弹出提示** — 修复"源站已删除的模组被静默跳过"：0.60.86 已在下载层把 404 文件记为缺失并写入 `ImportModpackResult.warnings`，但 `tasks.ts` 的 `execute` 只读取 `instanceId/message/manualMods`，**warnings 被丢弃**，界面从未显示。现打通链路：`TaskState.warnings` → 任务结果透传（`finalizeModpackTask`，覆盖所有 modpack 安装入口）→ 安装完成后 `store.ts` 弹出 error 级提示「整合包已安装，但有文件未下载」并列出文件名（过长截断并提示详见下载诊断）。同时恢复增量发布（0.60.90 已带 UTF-8 BOM 修复，0.60.90 及以上可正常增量；0.60.84–0.60.88 请下载完整安装包）。验证：node/web 类型检查 0 错误、单测 91/91、build 通过。
 - **0.60.90 · 修复增量脚本中文路径乱码（0.60.87/88 升 0.60.89 仍失败的原因）** — 实测复现：`fs.writeFile(script, text, 'utf8')` 写出的是**无 BOM** 的 UTF-8，而 Windows PowerShell 5.1 按系统 ANSI(GBK) 解码无 BOM 的 `.ps1` → 内联的中文安装路径（如 `...\月月月启动器\resources`）变成 `...\鏈堟湀鏈堝惎鍔ㄥ櫒\resources`，`Test-Path`/`Copy-Item` 找不到目标，更新失败。修复：写盘时加 UTF-8 BOM（`renderIncrementalApplyScript` 返回 `\uFEFF…`），实测带 BOM 后 PowerShell 5.1 正确读出中文路径。新增单测锁定首字符为 BOM。**注意**：0.60.87/88 的生成器本身没有 BOM，它们的用户升 0.60.90 仍会失败，所以本次清单不提供增量（`windletter.noIncremental=true`），让 0.60.84–0.60.88 全部走完整包。0.60.90 装好后再恢复增量即可。
 - **0.60.89 · 修复老版本 Forge 整合包安装失败** — SkyFactory 3（1.10.2）实测：下载全部成功（185 文件 21.3s 7.42MB/s），但倒在 `joptsimple.UnrecognizedOptionException: 'installClient' is not a recognized option`——`--installClient` 是 Forge 1.13+ 才有的参数，1.7.10–1.12.2 的老安装器只支持 GUI。现捕获该错误后回退**内置安装**：解包 `install_profile.json`，把 universal jar 放进 `libraries`，按 maven 规则（`group/artifact/version`）下载其余库，写出 `versions/<id>/<id>.json`（forge 自身库改名为 `:universal` 以匹配文件名），完全跳过安装器。实测该 installer：19 个库中 18 个直下 200，第 19 个正是 universal（从安装器提取，maven 备份亦 200）；universal 位于安装器根目录。对 1.13+ 新 Forge 无影响（仅在该错误时回退）。**影响所有 Forge ≤1.12.2 整合包（SkyFactory 3、FTB 老包、1.7.10 系列）**。同时恢复完整安装包发布。
 - **0.60.88 · 增量链路验证版（只发增量包）** — 目的：验证 0.60.61–0.60.83（cmd 批处理版更新器）能否正常走增量更新。本版 `windletter.incrementalOnly=true`：Release 只上传 `incremental-0.60.88.zip` 与 `latest.json`，**不上传完整安装包**；清单带 incremental。三者对照：0.60.61–0.60.83 更新器为 cmd（正确）→ 预期增量成功；0.60.84–0.60.86 更新器为坏 PowerShell → 预期失败；0.60.87+ 为修复版 → 预期成功。Electron 自 0.60.61 起始终为 ^45.0.0，未跨大版本，增量兼容。**注意**：本版无完整包可下载，测试完请以 0.60.87 安装包为准。

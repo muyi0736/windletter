@@ -1545,6 +1545,16 @@ function wireEvents(set: SetState, get: () => LauncherStore): void {
             : null
           const name = instance?.name ?? task.title.replace(/^(安装|导入)整合包\s*/, '')
           get().toast('success', '整合包已就绪', `${name} 已添加到我的实例`)
+          // 源站已删除而被跳过的文件：安装虽然完成，但必须明确告知，否则用户以为一切正常。
+          const warnings = task.warnings ?? []
+          if (warnings.length > 0) {
+            const detail = warnings.join(' ')
+            get().toast(
+              'error',
+              '整合包已安装，但有文件未下载',
+              detail.length > 160 ? `${detail.slice(0, 160)}…（详见下载诊断）` : detail
+            )
+          }
           if (task.instanceId) get().selectInstance(task.instanceId)
           void get().refreshInstalled()
           const willLaunch = Boolean(task.instanceId && pendingLaunchTasks.has(task.id))

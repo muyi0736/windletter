@@ -17,6 +17,7 @@ export interface StartTaskOptions {
     instanceId?: string
     message?: string
     manualMods?: ManualModDownload[]
+    warnings?: string[]
   } | void>
 }
 
@@ -104,6 +105,9 @@ class TaskManager {
         }
         if (Array.isArray(result.manualMods) && result.manualMods.length > 0) {
           task.manualMods = result.manualMods
+        }
+        if (Array.isArray(result.warnings) && result.warnings.length > 0) {
+          task.warnings = result.warnings
         }
       }
       task.status = 'done'

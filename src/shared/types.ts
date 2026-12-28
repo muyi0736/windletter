@@ -1148,6 +1148,8 @@ export interface TaskState {
   error?: string
   manualFiles?: ManualPackFile[]
   manualMods?: ManualModDownload[]
+  /** 非致命警告（如源站已删除而被跳过的模组文件），任务完成后在界面提示。 */
+  warnings?: string[]
   versionId?: string
   instanceId?: string
   projectId?: string

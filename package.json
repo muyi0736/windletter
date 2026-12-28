@@ -1,10 +1,7 @@
 {
   "name": "windletter-launcher",
-  "version": "0.60.90",
+  "version": "0.60.91",
   "private": true,
-  "windletter": {
-    "noIncremental": true
-  },
   "description": "月月月启动器 - 月无边。一个受 PCL2 启发的 Minecraft 启动器",
   "main": "./out/main/index.js",
   "author": "Windletter",
