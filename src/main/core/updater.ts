@@ -1572,7 +1572,9 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
     process.execPath,
     process.pid
   )
-  await fs.writeFile(script, `${lines.join('\r\n')}\r\n`, 'utf8')
+  // 必须带 UTF-8 BOM：Windows PowerShell 5.1 按系统 ANSI 读取无 BOM 的 .ps1，
+  // 中文安装路径（如 ...\月月月启动器\resources）会变乱码，导致找不到文件而更新失败。
+  await fs.writeFile(script, renderIncrementalApplyScript(lines), 'utf8')
   {
     // 脚本自检：必须是 PowerShell 语法（不能出现 cmd 的 goto / :label / exit /b）。
     const structure = lines.join('\n')
@@ -1662,6 +1664,15 @@ export function buildIncrementalApplyScript(
     'Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue',
     'exit 0'
   ]
+}
+
+/**
+ * 生成写盘用的脚本文本。**必须带 UTF-8 BOM**：Windows PowerShell 5.1 会把无 BOM 的
+ * .ps1 按系统 ANSI（GBK）解码，安装路径里的中文字符全部乱码 → 找不到 resources / exe。
+ * 0.60.87/0.60.88 的增量失败正是因为缺少 BOM。
+ */
+export function renderIncrementalApplyScript(lines: string[]): string {
+  return `\uFEFF${lines.join('\r\n')}\r\n`
 }
 
 /** 启动成功后清掉增量替换留下的备份；能跑到这里说明新 asar 可用。 */

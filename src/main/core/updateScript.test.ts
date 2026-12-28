@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildIncrementalApplyScript } from './updater'
+import { buildIncrementalApplyScript, renderIncrementalApplyScript } from './updater'
 
 /**
  * 增量安装脚本由 powershell -WindowStyle Hidden -File 以脱离进程执行，出错时会覆盖正在
@@ -55,6 +55,13 @@ describe('buildIncrementalApplyScript', () => {
     const cleanup = find(/Remove-Item.*\$Stage/)
     expect(start).toBeGreaterThan(-1)
     expect(cleanup).toBeGreaterThan(start)
+  })
+
+  it('写盘脚本文本以 UTF-8 BOM 开头，中文路径在 PowerShell 5.1 才不乱码', () => {
+    const content = renderIncrementalApplyScript(script)
+    expect(content.charCodeAt(0)).toBe(0xfeff)
+    // 中文路径原样保留（乱码会变成 鏈堟湀...）
+    expect(content).toContain('月月月启动器.exe')
   })
 
   it('每个非零退出都能在脚本里找到对应路径（2=放弃, 1=回滚, 0=成功）', () => {
