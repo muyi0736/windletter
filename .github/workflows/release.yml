@@ -59,13 +59,19 @@ jobs:
           INSTALLER="release/Yueyueyue-Launcher-${VERSION}-setup.exe"
           cp "$LOCAL_INSTALLER" "$INSTALLER"
           ASSET="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/Yueyueyue-Launcher-${VERSION}-setup.exe"
+          # 0.60.84–0.60.86 的增量安装脚本有语法错误（用了 cmd 的 goto），
+          # 这些版本的客户端无法用增量包升级。设置 windletter.noIncremental 后
+          # 清单不带 incremental，所有客户端改走完整安装包，可正常升级。
+          NO_INC=$(node -p "Boolean(require('./package.json').windletter?.noIncremental)")
+          EXTRA=""
+          if [ "$NO_INC" = "true" ]; then EXTRA="--no-incremental"; fi
           npm run update:manifest -- "$INSTALLER" \
             --version "$VERSION" \
             --notes-file build/update-notes.txt \
             --out release/latest.json \
             --base "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/" \
             --mirror "https://ghfast.top/${ASSET}" \
-            --mirror "https://gh-proxy.com/${ASSET}"
+            --mirror "https://gh-proxy.com/${ASSET}" $EXTRA
 
       - name: Publish GitHub Release
         env:
@@ -77,8 +83,11 @@ jobs:
           ASSETS=("${INSTALLER}#月月月启动器-${VERSION}-setup.exe" release/latest.json)
           # 增量包由 update:manifest 生成；latest.json 的 incremental 块指向它，必须同发布。
           INCREMENTAL="release/incremental-${VERSION}.zip"
+          NO_INC=$(node -p "Boolean(require('./package.json').windletter?.noIncremental)")
           if [ -f "$INCREMENTAL" ]; then
             ASSETS+=("$INCREMENTAL")
+          elif [ "$NO_INC" = "true" ]; then
+            echo "本次不发布增量包（windletter.noIncremental=true），客户端走完整包升级"
           else
             echo "错误：未生成增量包 $INCREMENTAL" >&2
             exit 1

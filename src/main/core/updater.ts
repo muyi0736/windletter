@@ -1574,9 +1574,10 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
   )
   await fs.writeFile(script, `${lines.join('\r\n')}\r\n`, 'utf8')
   {
-    // 脚本结构自检：必须以 :waitfail 退出分支收尾，否则会顺着落到下一段。
-    const structure = lines.join('\r\n')
-    if (!/:waitfail\r?\nexit \/b 2\r?\n?$/m.test(`${structure}\r\n`)) {
+    // 脚本自检：必须是 PowerShell 语法（不能出现 cmd 的 goto / :label / exit /b）。
+    const structure = lines.join('\n')
+    const cmdOnly = /(^|\n)\s*(goto\s|:\w+\s*$|exit\s+\/b)/m
+    if (cmdOnly.test(structure) || !/\bexit 0\b/.test(structure)) {
       throw new Error('增量安装脚本自检失败，已取消安装')
     }
   }
@@ -1605,13 +1606,15 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
 }
 
 /**
- * 增量替换脚本。由 powershell -WindowStyle Hidden 以脱离进程执行，不闪控制台窗口。
+ * 增量替换脚本。由 `powershell -WindowStyle Hidden -File` 以脱离进程执行，不闪控制台窗口。
+ *
+ * 必须是**纯 PowerShell 语法**：不能用 cmd 的 `goto` / `:label` / `exit /b`，
+ * 那些在 PowerShell 里会直接报 "not recognized" 并中断脚本（0.60.84 就是这样坏的）。
  *
  * 关键约束：
- * - 先等旧进程退出（Get-Process 轮询），最多 WAIT_SECONDS 秒；超时直接放弃，绝不覆盖运行中的文件；
+ * - 先等旧进程退出（Get-Process 轮询），最多 300 秒；超时直接放弃，绝不覆盖运行中的文件；
  * - 替换前确认暂存载荷存在，备份失败也要放弃；
- * - 覆盖失败才回滚，成功后先拉起新版本再清理暂存目录；
- * - 每个标签分支都以 exit 收尾，缺一个就会顺着落到下一段。
+ * - 覆盖失败才回滚，成功后先拉起新版本再清理暂存目录。
  */
 export function buildIncrementalApplyScript(
   resourcesPath: string,
@@ -1625,37 +1628,39 @@ export function buildIncrementalApplyScript(
   const stg = stage.replace(/'/g, "''")
   const ex = exe.replace(/'/g, "''")
   return [
-    '$ErrorActionPreference = "Stop"',
+    '$ErrorActionPreference = "Continue"',
     `$Res = '${res}'`,
     `$Stage = '${stg}'`,
     `$Exe = '${ex}'`,
     `$ProcId = ${pid}`,
-    '$WaitSeconds = 300',
-    '$Waited = 0',
-    ':wait',
-    // 等待旧进程退出； powershell 下用 Get-Process 轮询，无控制台窗口。
-    '$alive = $null -ne (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)',
-    'if (-not $alive) { goto swap }',
-    '$Waited += 1',
-    'if ($Waited -ge $WaitSeconds) { goto waitfail }',
-    'Start-Sleep -Seconds 1',
-    'goto wait',
-    ':swap',
-    //  powershell 脚本内 goto 仅限本脚本标签；分支以 exit 收尾避免落入下一段。
-    'if (-not (Test-Path (Join-Path $Stage "app.asar.payload"))) { exit /b 2 }',
-    'Copy-Item -Force (Join-Path $Res "app.asar") (Join-Path $Res "app.asar.bak")',
-    'Copy-Item -Force (Join-Path $Stage "app.asar.payload") (Join-Path $Res "app.asar")',
-    'if (Test-Path (Join-Path $Stage "playtime-watch.exe")) {',
-    '  Copy-Item -Force (Join-Path $Stage "playtime-watch.exe") (Join-Path $Res "playtime-watch.exe")',
+    // 等待旧进程退出：最多 300 次，每次 1 秒。
+    '$exited = $false',
+    'for ($i = 0; $i -lt 300; $i++) {',
+    '  if (-not (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)) { $exited = $true; break }',
+    '  Start-Sleep -Seconds 1',
     '}',
-    'Start-Process -FilePath $Exe -ArgumentList "--updated"',
-    'Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue',
-    'exit /b 0',
-    ':rollback',
-    'Copy-Item -Force (Join-Path $Res "app.asar.bak") (Join-Path $Res "app.asar")',
-    'exit /b 1',
-    ':waitfail',
-    'exit /b 2'
+    'if (-not $exited) { exit 2 }',
+    // 载荷必须存在，否则放弃（不覆盖运行中的文件）。
+    '$payload = Join-Path $Stage "app.asar.payload"',
+    'if (-not (Test-Path -LiteralPath $payload)) { exit 2 }',
+    '$target = Join-Path $Res "app.asar"',
+    '$backup = Join-Path $Res "app.asar.bak"',
+    'try { Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop } catch { exit 2 }',
+    // 替换失败则回滚。
+    'try {',
+    '  Copy-Item -LiteralPath $payload -Destination $target -Force -ErrorAction Stop',
+    '} catch {',
+    '  Copy-Item -LiteralPath $backup -Destination $target -Force -ErrorAction SilentlyContinue',
+    '  exit 1',
+    '}',
+    '$watch = Join-Path $Stage "playtime-watch.exe"',
+    'if (Test-Path -LiteralPath $watch) {',
+    '  Copy-Item -LiteralPath $watch -Destination (Join-Path $Res "playtime-watch.exe") -Force -ErrorAction SilentlyContinue',
+    '}',
+    // 拉起新版本，再清理暂存目录。
+    'Start-Process -FilePath $Exe -ArgumentList "--updated" -ErrorAction SilentlyContinue',
+    'Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue',
+    'exit 0'
   ]
 }
 
