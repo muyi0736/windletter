@@ -1649,21 +1649,27 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
       throw new Error('增量安装脚本自检失败，已取消安装')
     }
   }
+  // 用 wscript.exe（GUI 子系统，本身不创建控制台）在隐藏窗口里拉起 PowerShell：
+  // 实测 Node/Electron 以 detached 方式直接 spawn powershell.exe 时脚本根本不会执行
+  // （无控制台的 DETACHED_PROCESS 下 PowerShell 挂起）；wscript + Run(..., 0, False) 可行。
+  const launcher = join(updateDir(), `apply-${safeVersionName(release.version)}.vbs`)
+  const psCommand = `powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "${script}"`
+  const vbs = [
+    'Set sh = CreateObject("WScript.Shell")',
+    `sh.Run "${psCommand.replace(/"/g, '""')}", 0, False`
+  ].join('\r\n') + '\r\n'
+  // UTF-16LE + BOM：wscript 按 ANSI 读无 BOM 脚本，含中文的路径会乱码。
+  await fs.writeFile(
+    launcher,
+    Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vbs, 'utf16le')])
+  )
   await new Promise<void>((resolveSpawn, rejectSpawn) => {
-    const child = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-WindowStyle',
-        'Hidden',
-        '-File',
-        script
-      ],
-      { cwd: updateDir(), detached: true, stdio: 'ignore', windowsHide: true }
-    )
+    const child = spawn('wscript.exe', ['//B', '//Nologo', launcher], {
+      cwd: updateDir(),
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true
+    })
     child.once('error', (error) => rejectSpawn(error))
     child.once('spawn', () => {
       child.unref()
@@ -1672,7 +1678,7 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
   })
   // 握手：必须等脚本真的跑起来（写出 started 标记）后才退出应用。
   // 现场实测：点"安装并重启"后脚本文件已生成、旧进程也退出了，但 asar 没被替换——
-  // 刚 spawn 的 PowerShell 很可能随父进程退出被一并清理，还没进入等待循环就被杀。
+  // 根因是 detached spawn 的 powershell 从未真正执行（见上）。
   let started = false
   for (let i = 0; i < 100; i += 1) {
     try {
