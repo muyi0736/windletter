@@ -11,7 +11,9 @@ describe('buildIncrementalApplyScript', () => {
     'D:\\Program Files\\Windletter\\resources',
     'D:\\Program Files\\Windletter\\update\\stage-1',
     'D:\\Program Files\\Windletter\\月月月启动器.exe',
-    4321
+    4321,
+    'D:\\Program Files\\Windletter\\update\\apply-0.60.92.started',
+    'D:\\Program Files\\Windletter\\update\\apply-0.60.92.log'
   )
   const lines: string[] = script.filter((line) => line.trim().length > 0)
   const indexOf = (text: string): number => lines.findIndex((line) => line.trim() === text)
@@ -34,7 +36,7 @@ describe('buildIncrementalApplyScript', () => {
 
   it('先等旧进程退出，超时则放弃且不覆盖', () => {
     const loop = find(/for \(\$i = 0; \$i -lt 300/)
-    const guard = find(/if \(-not \$exited\) \{ exit 2 \}/)
+    const guard = find(/if \(-not \$exited\) \{.*exit 2 \}/)
     const copy = find(/Copy-Item.*\$target/)
     expect(loop).toBeGreaterThan(-1)
     expect(guard).toBeGreaterThan(loop)
@@ -55,6 +57,13 @@ describe('buildIncrementalApplyScript', () => {
     const cleanup = find(/Remove-Item.*\$Stage/)
     expect(start).toBeGreaterThan(-1)
     expect(cleanup).toBeGreaterThan(start)
+  })
+
+  it('先写 started 标记握手，再进入等待循环', () => {
+    const marker = find(/Set-Content -LiteralPath \$Started/)
+    const wait = find(/for \(\$i = 0; \$i -lt 300/)
+    expect(marker).toBeGreaterThan(-1)
+    expect(wait).toBeGreaterThan(marker)
   })
 
   it('写盘脚本文本以 UTF-8 BOM 开头，中文路径在 PowerShell 5.1 才不乱码', () => {

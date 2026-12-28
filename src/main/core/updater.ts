@@ -1566,11 +1566,17 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
     throw new Error('增量包内容不完整（缺少 app.asar），请改用完整安装包')
   }
   const script = join(updateDir(), `apply-${safeVersionName(release.version)}.ps1`)
+  const startedMarker = join(updateDir(), `apply-${safeVersionName(release.version)}.started`)
+  const applyLog = join(updateDir(), `apply-${safeVersionName(release.version)}.log`)
+  await fs.rm(startedMarker, { force: true }).catch(() => undefined)
+  await fs.rm(applyLog, { force: true }).catch(() => undefined)
   const lines = buildIncrementalApplyScript(
     process.resourcesPath,
     stage,
     process.execPath,
-    process.pid
+    process.pid,
+    startedMarker,
+    applyLog
   )
   // 必须带 UTF-8 BOM：Windows PowerShell 5.1 按系统 ANSI 读取无 BOM 的 .ps1，
   // 中文安装路径（如 ...\月月月启动器\resources）会变乱码，导致找不到文件而更新失败。
@@ -1604,6 +1610,22 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
       resolveSpawn()
     })
   })
+  // 握手：必须等脚本真的跑起来（写出 started 标记）后才退出应用。
+  // 现场实测：点"安装并重启"后脚本文件已生成、旧进程也退出了，但 asar 没被替换——
+  // 刚 spawn 的 PowerShell 很可能随父进程退出被一并清理，还没进入等待循环就被杀。
+  let started = false
+  for (let i = 0; i < 100; i += 1) {
+    try {
+      await fs.access(startedMarker)
+      started = true
+      break
+    } catch {
+      await new Promise((resolve) => setTimeout(resolve, 200))
+    }
+  }
+  if (!started) {
+    throw new Error('增量安装脚本未能启动（20 秒无响应）。请重试；若仍失败，请下载完整安装包。')
+  }
   setTimeout(() => quitForUpdate(), 700)
 }
 
@@ -1622,46 +1644,63 @@ export function buildIncrementalApplyScript(
   resourcesPath: string,
   stage: string,
   exe: string,
-  pid: number
+  pid: number,
+  startedPath: string,
+  logPath: string
 ): string[] {
   // 参数内联注入：powershell 宿主下用 $args 传含空格路径不可靠，直接写字面量。
   // 仅允许来自本进程的真实路径/PID，不含用户可控文本，注入风险为零。
   const res = resourcesPath.replace(/'/g, "''")
   const stg = stage.replace(/'/g, "''")
   const ex = exe.replace(/'/g, "''")
+  const started = startedPath.replace(/'/g, "''")
+  const logFile = logPath.replace(/'/g, "''")
   return [
     '$ErrorActionPreference = "Continue"',
+    // 第一件事：写 started 标记与日志，告诉启动器"脚本已活着运行"，再进入等待。
+    `$Started = '${started}'`,
+    `$ApplyLog = '${logFile}'`,
+    'try { Set-Content -LiteralPath $Started -Value "started" -Encoding ASCII -ErrorAction Stop } catch {}',
+    'function Write-ApplyLog([string]$text) { try { Add-Content -LiteralPath $ApplyLog -Value ((Get-Date -Format "HH:mm:ss") + " " + $text) -Encoding UTF8 } catch {} }',
+    'Write-ApplyLog "script started"',
     `$Res = '${res}'`,
     `$Stage = '${stg}'`,
     `$Exe = '${ex}'`,
     `$ProcId = ${pid}`,
+    'Write-ApplyLog ("waiting for pid " + $ProcId)',
     // 等待旧进程退出：最多 300 次，每次 1 秒。
     '$exited = $false',
     'for ($i = 0; $i -lt 300; $i++) {',
     '  if (-not (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)) { $exited = $true; break }',
     '  Start-Sleep -Seconds 1',
     '}',
-    'if (-not $exited) { exit 2 }',
+    'if (-not $exited) { Write-ApplyLog "timeout waiting for old process"; exit 2 }',
+    'Write-ApplyLog "old process exited"',
     // 载荷必须存在，否则放弃（不覆盖运行中的文件）。
     '$payload = Join-Path $Stage "app.asar.payload"',
-    'if (-not (Test-Path -LiteralPath $payload)) { exit 2 }',
+    'if (-not (Test-Path -LiteralPath $payload)) { Write-ApplyLog "payload missing"; exit 2 }',
     '$target = Join-Path $Res "app.asar"',
     '$backup = Join-Path $Res "app.asar.bak"',
-    'try { Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop } catch { exit 2 }',
+    'try { Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop } catch { Write-ApplyLog "backup failed"; exit 2 }',
+    'Write-ApplyLog "backup created"',
     // 替换失败则回滚。
     'try {',
     '  Copy-Item -LiteralPath $payload -Destination $target -Force -ErrorAction Stop',
     '} catch {',
+    '  Write-ApplyLog "copy failed, rolling back"',
     '  Copy-Item -LiteralPath $backup -Destination $target -Force -ErrorAction SilentlyContinue',
     '  exit 1',
     '}',
+    'Write-ApplyLog "asar replaced"',
     '$watch = Join-Path $Stage "playtime-watch.exe"',
     'if (Test-Path -LiteralPath $watch) {',
     '  Copy-Item -LiteralPath $watch -Destination (Join-Path $Res "playtime-watch.exe") -Force -ErrorAction SilentlyContinue',
     '}',
     // 拉起新版本，再清理暂存目录。
     'Start-Process -FilePath $Exe -ArgumentList "--updated" -ErrorAction SilentlyContinue',
+    'Write-ApplyLog "new version launched"',
     'Remove-Item -LiteralPath $Stage -Recurse -Force -ErrorAction SilentlyContinue',
+    'Write-ApplyLog "done"',
     'exit 0'
   ]
 }
