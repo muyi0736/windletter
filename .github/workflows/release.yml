@@ -80,7 +80,13 @@ jobs:
         run: |
           VERSION=$(node -p "require('./package.json').version")
           INSTALLER="release/Yueyueyue-Launcher-${VERSION}-setup.exe"
-          ASSETS=("${INSTALLER}#月月月启动器-${VERSION}-setup.exe" release/latest.json)
+          # incrementalOnly：仅用于验证增量链路的测试发布，只上传增量包与清单，不上传完整安装包。
+          INC_ONLY=$(node -p "Boolean(require('./package.json').windletter?.incrementalOnly)")
+          if [ "$INC_ONLY" = "true" ]; then
+            ASSETS=(release/latest.json)
+          else
+            ASSETS=("${INSTALLER}#月月月启动器-${VERSION}-setup.exe" release/latest.json)
+          fi
           # 增量包由 update:manifest 生成；latest.json 的 incremental 块指向它，必须同发布。
           INCREMENTAL="release/incremental-${VERSION}.zip"
           NO_INC=$(node -p "Boolean(require('./package.json').windletter?.noIncremental)")
