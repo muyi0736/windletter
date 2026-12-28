@@ -1,7 +1,7 @@
 import AdmZip from 'adm-zip'
 import { spawn } from 'node:child_process'
 import { promises as fs } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { InstanceLoader, LoaderVersionView } from '../../shared/types'
 import type { DownloadSource } from '../../shared/types'
 import type { Library, VersionJson } from './mojangTypes'
@@ -10,7 +10,7 @@ import { CancellationError, downloadFile, fetchJson, fetchText } from './net'
 import { installOptiFineProfile, listOptiFineVersions } from './optifine'
 import { emptyDetail, type TaskProgress } from './progress'
 import { MIRROR_BASE, orderedUrls } from './source'
-import { mainArtifact, pathExists, safeJoin, writeFileAtomic } from './version'
+import { mainArtifact, parseMavenName, pathExists, safeJoin, writeFileAtomic } from './version'
 
 const FABRIC_META = 'https://meta.fabricmc.net/v2'
 const QUILT_META = 'https://meta.quiltmc.org/v3'
@@ -397,6 +397,94 @@ function runForgeInstaller(
   })
 }
 
+/**
+ * 老版本 Forge（1.7.10–1.12.2）的安装器不支持 `--installClient`，只能 GUI 安装。
+ * 这里按 HMCL 的方式直接解包 install_profile.json：把 universal jar 放进 libraries，
+ * 按 name 推导 maven 路径下载其余库，再写出 versions/<id>/<id>.json，安装器完全跳过。
+ */
+async function installLegacyForgeManually(options: {
+  installerPath: string
+  gameDir: string
+  source: DownloadSource
+  report: (stage: string, percent: number) => void
+  signal: AbortSignal
+}): Promise<void> {
+  const zip = new AdmZip(options.installerPath)
+  const entry = zip.getEntry('install_profile.json')
+  if (!entry) throw new Error('Forge 安装器缺少 install_profile.json，无法内置安装')
+  const profile = JSON.parse(entry.getData().toString('utf8')) as {
+    install?: { path?: string; filePath?: string }
+    versionInfo?: {
+      id?: string
+      inheritsFrom?: string
+      libraries?: Library[]
+      mainClass?: string
+      [key: string]: unknown
+    }
+  }
+  const versionInfo = profile.versionInfo
+  if (!versionInfo?.id || !Array.isArray(versionInfo.libraries)) {
+    throw new Error('Forge 安装器配置不完整，无法内置安装')
+  }
+  const libsDir = join(options.gameDir, 'libraries')
+  const installPath = profile.install?.path ?? ''
+  const universalFile = profile.install?.filePath ?? ''
+  const parsedForge = installPath ? parseMavenName(installPath) : null
+  // 1) universal jar：安装器内部 maven/<path> 或根目录同名文件。
+  let universalRel: string | null = null
+  if (parsedForge && universalFile) {
+    universalRel = `${parsedForge.group.replace(/\./g, '/')}/${parsedForge.artifact}/${parsedForge.version}/${universalFile}`
+    const inner = zip.getEntry(`maven/${universalRel}`) ?? zip.getEntry(universalFile)
+    if (inner) {
+      const target = safeJoin(libsDir, universalRel)
+      await fs.mkdir(dirname(target), { recursive: true })
+      await fs.writeFile(target, inner.getData())
+    } else {
+      universalRel = null
+    }
+  }
+  // 2) 其余库：老格式只有 name + url，按 maven 规则推导路径下载。
+  options.report('下载 Forge 运行库', 30)
+  const jobs: DownloadJob[] = []
+  for (const library of versionInfo.libraries) {
+    if (installPath && library.name === installPath) continue // universal 已从安装器提取
+    const artifact = mainArtifact(library)
+    if (!artifact) continue
+    jobs.push({
+      urls: orderedUrls(artifact.url, options.source),
+      destination: safeJoin(libsDir, artifact.path),
+      sha1: artifact.sha1 ?? null,
+      size: artifact.size ?? null,
+      label: library.name
+    })
+  }
+  if (jobs.length > 0) {
+    await runDownloadPool(jobs, {
+      concurrency: 32,
+      signal: options.signal,
+      onProgress: (detail) => {
+        const ratio = detail.total ? detail.current / detail.total : 1
+        options.report(`下载 Forge 运行库 ${detail.current}/${detail.total}`, 30 + ratio * 50)
+      }
+    })
+  }
+  // 3) 写出版本配置；forge 自身库补上 universal 分类，路径才与下载器一致。
+  const libraries = versionInfo.libraries.map((library) => {
+    if (installPath && library.name === installPath && universalRel) {
+      return { ...library, name: `${installPath}:universal` }
+    }
+    return library
+  })
+  const id = versionInfo.id
+  const versionDir = join(options.gameDir, 'versions', id)
+  await fs.mkdir(versionDir, { recursive: true })
+  await writeFileAtomic(
+    join(versionDir, `${id}.json`),
+    JSON.stringify({ ...versionInfo, id, libraries }, null, 2)
+  )
+  options.report('Forge 运行库就绪', 82)
+}
+
 async function installForgeProfile(
   options: LoaderInstallOptions,
   kind: 'forge' | 'neoforge' = 'forge'
@@ -562,6 +650,13 @@ async function installForgeProfile(
     const onInstallerLine = (line: string, count: number) => {
       report(`运行安装器 · ${line}`, 15 + Math.min(68, count * 0.35))
     }
+    // 1.13 之前的 Forge 安装器不认识 --installClient，只认 GUI；捕获这类错误后
+    // 改走"解包 install_profile 手动安装"，否则 SkyFactory 3 这类老包必然失败。
+    const unsupportedOption = (error: unknown): boolean =>
+      /UnrecognizedOptionException|is not a recognized option/i.test(
+        error instanceof Error ? error.message : String(error)
+      )
+    let installedByJar = false
     try {
       await runForgeInstaller(
         javaPath,
@@ -571,16 +666,36 @@ async function installForgeProfile(
         onInstallerLine,
         installerMirror
       )
+      installedByJar = true
     } catch (error) {
-      if (!installerMirror || signal.aborted) throw error
-      report(`镜像安装失败，改用官方 ${label} 安装器`, 14)
-      await runForgeInstaller(
-        javaPath,
-        executableInstaller,
+      if (signal.aborted) throw error
+      if (!unsupportedOption(error)) {
+        if (!installerMirror) throw error
+        report(`镜像安装失败，改用官方 ${label} 安装器`, 14)
+        try {
+          await runForgeInstaller(
+            javaPath,
+            executableInstaller,
+            gameDir,
+            signal,
+            onInstallerLine
+          )
+          installedByJar = true
+        } catch (retryError) {
+          if (signal.aborted) throw retryError
+          if (!unsupportedOption(retryError)) throw retryError
+        }
+      }
+    }
+    if (!installedByJar) {
+      report(`老版本 ${label} 安装器不支持命令行，改用内置安装`, 20)
+      await installLegacyForgeManually({
+        installerPath: executableInstaller,
         gameDir,
-        signal,
-        onInstallerLine
-      )
+        source,
+        report,
+        signal
+      })
     }
 
     if (signal.aborted) throw new CancellationError()

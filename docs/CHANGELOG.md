@@ -2,12 +2,13 @@
 
 [返回 README](../README.md)
 
-当前项目版本 0.60.88（待发布 GitHub Release v0.60.88；上一公开版为 v0.60.87）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
+当前项目版本 0.60.89（待发布 GitHub Release v0.60.89；上一公开版为 v0.60.88）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
 
 > 本文件保留各版本的功能说明与实测记录，方便回溯；README 只保留当前能力概览。记录按写入时的原文保存，顺序不完全按版本排列。
 
 ## 近期重点
 
+- **0.60.89 · 修复老版本 Forge 整合包安装失败** — SkyFactory 3（1.10.2）实测：下载全部成功（185 文件 21.3s 7.42MB/s），但倒在 `joptsimple.UnrecognizedOptionException: 'installClient' is not a recognized option`——`--installClient` 是 Forge 1.13+ 才有的参数，1.7.10–1.12.2 的老安装器只支持 GUI。现捕获该错误后回退**内置安装**：解包 `install_profile.json`，把 universal jar 放进 `libraries`，按 maven 规则（`group/artifact/version`）下载其余库，写出 `versions/<id>/<id>.json`（forge 自身库改名为 `:universal` 以匹配文件名），完全跳过安装器。实测该 installer：19 个库中 18 个直下 200，第 19 个正是 universal（从安装器提取，maven 备份亦 200）；universal 位于安装器根目录。对 1.13+ 新 Forge 无影响（仅在该错误时回退）。**影响所有 Forge ≤1.12.2 整合包（SkyFactory 3、FTB 老包、1.7.10 系列）**。同时恢复完整安装包发布。
 - **0.60.88 · 增量链路验证版（只发增量包）** — 目的：验证 0.60.61–0.60.83（cmd 批处理版更新器）能否正常走增量更新。本版 `windletter.incrementalOnly=true`：Release 只上传 `incremental-0.60.88.zip` 与 `latest.json`，**不上传完整安装包**；清单带 incremental。三者对照：0.60.61–0.60.83 更新器为 cmd（正确）→ 预期增量成功；0.60.84–0.60.86 更新器为坏 PowerShell → 预期失败；0.60.87+ 为修复版 → 预期成功。Electron 自 0.60.61 起始终为 ^45.0.0，未跨大版本，增量兼容。**注意**：本版无完整包可下载，测试完请以 0.60.87 安装包为准。
 - **0.60.87 · 修复增量更新失效（0.60.84–0.60.86 无法更新）** — 0.60.84 把增量安装脚本从 `.cmd` 换成 `.ps1` 由 PowerShell 执行，但脚本内容仍是 **cmd 语法**（`:wait` 标签、`goto`、`exit /b`）。PowerShell 执行到第三行 `:wait` 即报 `CommandNotFoundException` 并退出，增量更新从此一直失败——导致装了 0.60.84/85/86 的用户无法再更新。现改为**纯 PowerShell 语法**：`for` 循环等待旧进程退出（最多 300 秒）、`Test-Path` 校验载荷、`try/catch` 备份与替换失败回滚、`Start-Process` 拉起新版、`exit 0/1/2` 状态码；并加自检禁止 `goto`/`:label`/`exit /b` 再次混入。已用真实 PowerShell 端到端验证（备份 OLD→替换 NEW→清理暂存→exit 0）。**本次发布清单不提供增量包**（`windletter.noIncremental=true`），让 0.60.84–0.60.86 客户端改走完整安装包正常升级；0.60.87 装好后后续可恢复增量。另：`release.yml` 支持按该标记跳过增量包发布。
 - **0.60.86 · 源站已删除文件跳过，不再整包失败** — 老整合包（如 SkyFactory 3）实测：某个模组文件在所有候选线路都返回 `HTTP 404`（作者删除旧 fileId，但 manifest 仍引用），0.60.84 直接 11 秒整包失败。现在把 404/403/410 与"线路不可用"识别为**永久缺失**：不再重试（省掉 9 次无效请求），记为缺失文件，其余文件照常下完，**安装继续**；进度面板提示"已跳过 N 个源站缺失文件"，下载诊断写 `[missing]` 明细，安装结果携带 `warnings` 说明缺哪些文件、若启动报错多为这些模组或其前置缺失。真正网络性失败（stall/超时/断连）仍按 0.60.85 的多轮补漏重试。新增测试锁定"404 只请求一次且不拖累其它文件"。验证：tsc 0 错误、单测 90/90、build 通过。
