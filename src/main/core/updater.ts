@@ -11,7 +11,7 @@ import type {
   LauncherUpdateState
 } from '../../shared/types'
 import { getCacheDir, getSettings } from './config'
-import { CancellationError, downloadFile, NetworkError } from './net'
+import { CancellationError, downloadFile, NetworkError, probeSourceSpeed } from './net'
 
 /** 已发出更新退出请求；之后的取消/下载错误不应覆盖安装中的状态。 */
 let allowQuitForUpdate = false
@@ -1314,6 +1314,35 @@ export async function checkForLauncherUpdate(silent = false): Promise<LauncherUp
   return snapshot()
 }
 
+/** 对完整包候选源做小流量测速并按速度排序；失败的源放到最后。 */
+async function rankUpdateSources(urls: string[], signal: AbortSignal): Promise<string[]> {
+  if (urls.length < 2) return urls
+  const results = await Promise.all(
+    urls.map(async (url) => {
+      try {
+        const timeout = AbortSignal.timeout(6_000)
+        const speed = await probeSourceSpeed(url, 256 * 1024, AbortSignal.any([signal, timeout]))
+        return { url, speed: speed && speed > 0 ? speed : -1 }
+      } catch {
+        return { url, speed: -1 }
+      }
+    })
+  )
+  const label = (r: { url: string; speed: number }): string => {
+    let host = r.url
+    try {
+      host = new URL(r.url).hostname
+    } catch {
+      /* keep raw */
+    }
+    return `${host}=${r.speed > 0 ? Math.round(r.speed) + 'KB/s' : '失败'}`
+  }
+  console.info(`[updater] 更新源测速：${results.map(label).join('，')}`)
+  const good = results.filter((r) => r.speed > 0).sort((a, b) => b.speed - a.speed)
+  const bad = results.filter((r) => r.speed <= 0)
+  return [...good, ...bad].map((r) => r.url)
+}
+
 export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
   const started = currentState()
   if (downloading || started.phase === 'verifying' || started.phase === 'installing') {
@@ -1329,6 +1358,22 @@ export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
   const target = updatePayloadPath(release)
   await fs.mkdir(dirname(target), { recursive: true })
   await cleanupUpdateFiles(target)
+  // 复用已经下载并校验通过的安装包（例如下载完成后重启了启动器）：
+  // 不再从头重下 100+ MB。现场实测 0.60.92 完整包早已就绪却被重新下载。
+  if ((await fileSize(target)) === release.size) {
+    const existingDigest = await sha256File(target)
+    if (existingDigest.toLowerCase() === release.sha256.toLowerCase()) {
+      update({
+        phase: 'ready',
+        info: release.info,
+        error: null,
+        checkedAt: Date.now(),
+        progress: { received: release.size, total: release.size, speed: 0, percent: 100 }
+      })
+      return snapshot()
+    }
+    await fs.rm(target, { force: true }).catch(() => undefined)
+  }
   downloading = true
   const controller = new AbortController()
   downloadController = controller
@@ -1362,7 +1407,15 @@ export async function downloadLauncherUpdate(): Promise<LauncherUpdateState> {
   }, 900)
 
   try {
-    await downloadFile([...release.urls], target, {
+    // 完整包候选源有多个（GitHub API 资产 / ghfast / gh-proxy / github.com）。
+    // 先小流量测速，把快的排前面：本机实测 github 直连只有 ~36KB/s。
+    let urls = [...release.urls]
+    try {
+      urls = await rankUpdateSources(urls, controller.signal)
+    } catch {
+      /* 测速失败保持原顺序 */
+    }
+    await downloadFile(urls, target, {
       size: release.size,
       signal: controller.signal,
       probeSources: release.urls.length > 1,
@@ -1511,12 +1564,19 @@ export async function installLauncherUpdate(): Promise<LauncherUpdateState> {
       await installIncrementalUpdate(release, target)
     } else {
       await new Promise<void>((resolveSpawn, rejectSpawn) => {
-        const child = spawn(target, ['--updated', '/S', '--force-run'], {
+        // /D 必须是最后一个参数且不能加引号。不指定的话 NSIS 会装到默认目录
+        // %LOCALAPPDATA%\Programs\windletter-launcher，而不是用户原来的安装位置。
+        const installDir = dirname(process.execPath)
+        const child = spawn(
+          target,
+          ['--updated', '/S', '--force-run', `/D=${installDir}`],
+          {
           cwd: dirname(target),
           detached: true,
           stdio: 'ignore',
           windowsHide: true
-        })
+          }
+        )
         child.once('error', (error) => rejectSpawn(error))
         child.once('spawn', () => {
           child.unref()

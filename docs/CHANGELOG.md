@@ -2,12 +2,13 @@
 
 [返回 README](../README.md)
 
-当前项目版本 0.60.92（待发布 GitHub Release v0.60.92；上一公开版为 v0.60.91）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
+当前项目版本 0.60.93（待发布 GitHub Release v0.60.93；上一公开版为 v0.60.92）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
 
 > 本文件保留各版本的功能说明与实测记录，方便回溯；README 只保留当前能力概览。记录按写入时的原文保存，顺序不完全按版本排列。
 
 ## 近期重点
 
+- **0.60.93 · 更新包复用 + 安装到原目录 + 源测速** — 本机实测 0.60.92 完整包（124,045,919 B，SHA-256 与清单一致）早已下载完成，但 23:52 重启后启动器又从头下了一遍（.part ≈74MB @36KB/s，github 直连；ghfast.top 域名解析失败）。修复：① `downloadLauncherUpdate` 开始前若目标文件已存在、大小一致且 **SHA-256 匹配**则直接进入 ready，不再重下；不匹配则删掉重下；② 完整包静默安装补 `/D=<当前安装目录>`（NSIS 要求最后参数不加引号），否则会装到默认的 `%LOCALAPPDATA%\Programs\windletter-launcher` 而不是用户原位（实测如此）；③ 下载前对候选源（api 资产/ghfast/gh-proxy/github）做 256KB 小流量测速并排序，快的在前。另：现场手动 /S 卸载旧版后安装成功，旧版卸载器返回 2 的弹窗问题仍属 NSIS 上游行为，失败后请手动卸载再装。恢复增量发布（0.60.92 含握手+BOM，可验证 0.60.92→0.60.93）。验证：tsc 0 错误、单测 92/92、build 通过。
 - **0.60.92 · 增量更新握手：等安装脚本真正启动后再退出** — 在用户本机实测 0.60.90→0.60.91：界面显示「更新已就绪 100% SHA-256 通过」；点「安装并重启」后 `incremental-0.60.91.zip`、`stage-0.60.91/`、`apply-0.60.91.ps1` 都已生成，脚本**带 UTF-8 BOM、中文路径正确、语法正确**（手动执行 exit 0，成功把 asar 换到 0.60.91 并正常启动）。但自动流程里旧进程退出后 asar **并未被替换**——刚 spawn 的 PowerShell 还没进入等待循环就随父进程退出被清理。修复：脚本第一行先写 `apply-<ver>.started` 标记与 `apply-<ver>.log` 逐步日志；主进程轮询等到 started 标记（最多 20 秒）才调用 `quitForUpdate()`，超时则报错「增量安装脚本未能启动」而不退出。真实中文路径端到端实测通过（started→old exited→backup→asar replaced→new version launched→done）。因 0.60.91 自身没有握手逻辑，**0.60.92 仅发完整安装包**，0.60.92 装好后再恢复增量验证。
 - **0.60.91 · 缺失模组安装完成后弹出提示** — 修复"源站已删除的模组被静默跳过"：0.60.86 已在下载层把 404 文件记为缺失并写入 `ImportModpackResult.warnings`，但 `tasks.ts` 的 `execute` 只读取 `instanceId/message/manualMods`，**warnings 被丢弃**，界面从未显示。现打通链路：`TaskState.warnings` → 任务结果透传（`finalizeModpackTask`，覆盖所有 modpack 安装入口）→ 安装完成后 `store.ts` 弹出 error 级提示「整合包已安装，但有文件未下载」并列出文件名（过长截断并提示详见下载诊断）。同时恢复增量发布（0.60.90 已带 UTF-8 BOM 修复，0.60.90 及以上可正常增量；0.60.84–0.60.88 请下载完整安装包）。验证：node/web 类型检查 0 错误、单测 91/91、build 通过。
 - **0.60.90 · 修复增量脚本中文路径乱码（0.60.87/88 升 0.60.89 仍失败的原因）** — 实测复现：`fs.writeFile(script, text, 'utf8')` 写出的是**无 BOM** 的 UTF-8，而 Windows PowerShell 5.1 按系统 ANSI(GBK) 解码无 BOM 的 `.ps1` → 内联的中文安装路径（如 `...\月月月启动器\resources`）变成 `...\鏈堟湀鏈堝惎鍔ㄥ櫒\resources`，`Test-Path`/`Copy-Item` 找不到目标，更新失败。修复：写盘时加 UTF-8 BOM（`renderIncrementalApplyScript` 返回 `\uFEFF…`），实测带 BOM 后 PowerShell 5.1 正确读出中文路径。新增单测锁定首字符为 BOM。**注意**：0.60.87/88 的生成器本身没有 BOM，它们的用户升 0.60.90 仍会失败，所以本次清单不提供增量（`windletter.noIncremental=true`），让 0.60.84–0.60.88 全部走完整包。0.60.90 装好后再恢复增量即可。
