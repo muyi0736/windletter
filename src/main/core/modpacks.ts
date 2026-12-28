@@ -97,6 +97,8 @@ export interface ImportModpackOptions {
 
 export interface ImportModpackResult {
   instance: InstanceSummary
+  /** 非致命警告，例如源站已删除而被跳过的模组文件。 */
+  warnings?: string[]
 }
 
 function httpsUrl(raw: unknown): string | null {
@@ -419,6 +421,8 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
   const stageSignal = AbortSignal.any([signal, stageAbort.signal])
   let installError: unknown = null
   let packError: unknown = null
+  /** 源站已删除而跳过的文件说明；随安装结果一起交给上层提示用户。 */
+  const packWarnings: string[] = []
   let javaMajor: number | null = null
   let versionId = gameVersion
 
@@ -530,7 +534,7 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
       let packProgressFloor = 0
       reportPack(downloadStage, 0, lastDetail)
       const downloadStartedAt = Date.now()
-      await runDownloadPool(jobs, {
+      const poolResult = await runDownloadPool(jobs, {
         // 实测（0.60.84）：按测速把并发收敛到 16 反而只有 2.34 MB/s，
         // 而 0.60.82 保持 64 并发达到 4.83 MB/s——慢线路上多连接能叠加带宽，
         // 因此不做"自适应降并发"，保持用户设置的高并发。
@@ -548,9 +552,21 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
             1,
             Math.max(packProgressFloor, fileRatio, byteRatio)
           )
-          reportPack(downloadStage, packProgressFloor, detail)
-        }
-      })
+            reportPack(downloadStage, packProgressFloor, detail)
+          }
+        })
+      if (poolResult.missing.length > 0) {
+        const names = poolResult.missing.map((item) => item.label)
+        downloadLog?.event(
+          'missing',
+          `${names.length} 个文件在源站已不存在（HTTP 404/403/410），已跳过：${names.join('、')}`
+        )
+        packWarnings.push(
+          `${names.length} 个模组/文件在 CurseForge 源站已不可下载（作者删除或版本失效），已跳过安装：${names.join('、')}。` +
+            `若游戏启动报错，通常是这些文件或其前置缺失。`
+        )
+        reportPack(`已跳过 ${names.length} 个源站缺失文件`, 1, lastDetail)
+      }
       if (stageSignal.aborted) throw new CancellationError()
       downloadLog?.stage('整合包文件批量下载', Date.now() - downloadStartedAt, `${jobs.length} 个文件`)
       downloadLog?.stage('整合包准备阶段', Date.now() - packStartedAt, `本地复用 ${reusedFiles}`)
@@ -688,7 +704,7 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
     await writeInstance(instance)
     report('整合包安装完成', 100)
     if (ownsDownloadLog) await downloadLog?.finish('success')
-    return { instance }
+    return { instance, warnings: packWarnings }
   } catch (err) {
     if (ownsDownloadLog) {
       await downloadLog?.finish('failed', err instanceof Error ? err.message : String(err))

@@ -14,6 +14,7 @@ vi.mock('./net', async (importOriginal) => {
       const n = (state.calls.get(dest) ?? 0) + 1
       state.calls.set(dest, n)
       // bad.jar 前 2 次失败，第 3 次成功；never.jar 永远失败；其余一次成功。
+      if (dest.endsWith('gone.jar')) throw new Error('线路不可用：HTTP 404')
       if (dest.endsWith('never.jar')) throw new Error('下载停滞，正在切换线路')
       if (dest.endsWith('bad.jar') && n < 3) throw new Error('下载停滞，正在切换线路')
       opts.onBytes?.(10)
@@ -50,5 +51,19 @@ describe('runDownloadPool', () => {
       }
     ]
     await expect(runDownloadPool(jobs, { concurrency: 1, signal })).rejects.toThrow(/never\.jar/)
+  })
+
+  it('源站 404 的文件不重试，作为缺失返回且不影响其它文件', async () => {
+    state.calls.clear()
+    const jobs = ['ok.jar', 'gone.jar'].map((name) => ({
+      urls: [`https://a.example/${name}`],
+      destination: `C:/tmp/${name}`,
+      size: 10
+    }))
+    const result = await runDownloadPool(jobs, { concurrency: 2, signal })
+    expect(result.detail.current).toBe(1)
+    expect(result.missing.map((item) => item.label)).toEqual(['gone.jar'])
+    // 404 视为永久失败，只请求一次
+    expect(state.calls.get('C:/tmp/gone.jar')).toBe(1)
   })
 })

@@ -20,6 +20,13 @@ export interface DownloadJob {
 
 interface DownloadPoolResult {
   detail: DownloadDetail
+  /** 源站已明确删除（404/403/410）且所有候选线路都失败的文件；不再重试，交由调用方决定是否跳过。 */
+  missing: Array<{ label: string; reason: string }>
+}
+
+/** 源站"文件不存在/被删除"，重试同一条线路或换线路都无意义。 */
+function isPermanentMissing(message: string): boolean {
+  return /HTTP\s*(404|403|410)\b/.test(message) || /线路不可用/.test(message)
 }
 
 function emptyDetail(totalFiles: number): DownloadDetail {
@@ -129,6 +136,7 @@ export async function runDownloadPool(
   // 改为「先跑完一轮 → 只对失败项换线重试，最多 MAX_DOWNLOAD_ROUNDS 轮」。
   let round = 0
   let queue: DownloadJob[] = pending
+  const missing: Array<{ label: string; reason: string }> = []
   while (queue.length > 0 && round < MAX_DOWNLOAD_ROUNDS) {
     if (options.signal.aborted) throw new CancellationError()
     if (round > 0) {
@@ -144,6 +152,7 @@ export async function runDownloadPool(
 
     let cursor = 0
     const roundFailures: DownloadJob[] = []
+    const permanent: Array<{ job: DownloadJob; reason: string }> = []
     const workerCount = Math.max(1, Math.min(options.concurrency, queue.length))
     const workers = Array.from({ length: workerCount }, async () => {
       while (true) {
@@ -219,9 +228,15 @@ export async function runDownloadPool(
           detail.bytesDone = Math.max(0, detail.bytesDone - received)
           if (options.signal.aborted) return
           const host = source ? hostOfDownloadUrl(source) : hostOfDownloadUrl(job.urls[0] ?? '')
-          options.log?.recordFailure(entry.label, host, err instanceof Error ? err.message : String(err))
-          // 记入本轮失败清单，留给下一轮换线路重试；不再中止整批。
-          roundFailures.push(job)
+          const message = err instanceof Error ? err.message : String(err)
+          options.log?.recordFailure(entry.label, host, message)
+          if (isPermanentMissing(message)) {
+            // 源站已删除：重试只是浪费 9 次请求，直接记为缺失文件，装完提示用户。
+            permanent.push({ job, reason: message })
+          } else {
+            // 记入本轮失败清单，留给下一轮换线路重试；不再中止整批。
+            roundFailures.push(job)
+          }
           return
         }
       }
@@ -229,13 +244,16 @@ export async function runDownloadPool(
 
     await Promise.all(workers)
     if (options.signal.aborted) throw new CancellationError()
+    for (const item of permanent) {
+      missing.push({ label: item.job.label ?? basename(item.job.destination), reason: item.reason })
+    }
     queue = roundFailures
     round += 1
   }
 
   active.clear()
   detail.speed = 0
-  if (queue.length === 0 && detail.bytesTotal > 0) {
+  if (queue.length === 0 && missing.length === 0 && detail.bytesTotal > 0) {
     detail.bytesDone = detail.bytesTotal
     detail.current = detail.total
   }
@@ -250,5 +268,5 @@ export async function runDownloadPool(
         `已完成 ${detail.current}/${detail.total} 个文件，重新开始安装会从断点继续，只需补这几个文件。`
     )
   }
-  return { detail }
+  return { detail, missing }
 }

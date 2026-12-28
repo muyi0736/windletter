@@ -2250,10 +2250,15 @@ function startCurseForgePackInstall(request: CurseForgeInstallRequest) {
           signal,
           onProgress: progress
         })
-        return finalizeModpack(result.instance)
+        const finalized = await finalizeModpack(result.instance)
+        // 源站已删除而被跳过的文件：进度里已提示，这里再带进任务结果，便于界面保留说明。
+        if (result.warnings?.length) {
+          for (const warning of result.warnings) console.warn(`[modpack] ${warning}`)
+        }
+        return { ...finalized, warnings: result.warnings ?? [] }
       }
     })
-}
+  }
 
   ipcMain.handle('instances:install-modrinth', async (_event, rawRequest: unknown) => {
     const request = parseModrinthRequest(rawRequest)
