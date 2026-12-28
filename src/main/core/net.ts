@@ -1143,11 +1143,12 @@ async function downloadFileMultiSource(
       .join('，')}`
   )
 
-  // 所有线路都慢（被限速）时： fewer 大分片 + 关闭"慢就换源"。
-  // 两条 equally 慢的线路之间来回换源只会重置进度、空转（日志里大量 slow-switch）。
+  // 所有线路都慢（被限速）时：关闭"慢就换源"，避免在同样慢的源之间空转。
+  // 但分片数不能减少——每条连接各自被 CDN 限速，多分片才能叠加带宽。
+  // 实测（0.60.84）：把分片数砍到 1/4 后大文件只有 830 KB/s，0.60.82 全分片为 1.19 MB/s。
   const bestKnownSpeed = knownSpeeds.length ? Math.max(...knownSpeeds) : 0
   const throttledLink = bestKnownSpeed > 0 && bestKnownSpeed < 400 * 1024
-  const layout = multiSourceLayout(size, throttledLink ? 0.25 : 1)
+  const layout = multiSourceLayout(size)
   const count = layout.length
   const lengths = layout.map((range) => range.length)
   const starts = layout.map((range) => range.start)

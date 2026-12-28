@@ -22,11 +22,11 @@ import { installLoaderProfile } from './loaders'
 import { installVanillaVersion } from './installer'
 import { ensureJavaForVersion } from './java'
 import { getVersionEntry, getVersionJson } from './mojang'
-import { adaptiveConcurrency, CancellationError } from './net'
+import { CancellationError } from './net'
 import { cleanupFailedPackVersions, listVersionFolderNames } from './packCleanup'
 import { collectPackReuseRoots, reuseLocalPackFiles } from './packReuse'
 import { invalidateVersionCache } from './versions'
-import { formatSourceProbe, probePackSources, spreadJobsAcrossSources } from './packSources'
+import { formatSourceProbe, probePackSources, sortUrlsBySourceSpeed } from './packSources'
 import { DownloadLogSession } from './downloadLog'
 import { emptyDetail, type TaskProgress } from './progress'
 import { modrinthFileCandidates } from './source'
@@ -456,7 +456,6 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
       reportPack('准备整合包文件', 0)
       const packStartedAt = Date.now()
       let reusedFiles = 0
-      let bestProbeBps: number | null = null
       if (reuseJobs.length) {
         try {
           let instances: InstanceSummary[] = []
@@ -512,8 +511,10 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
             for (const probe of probes) {
               downloadLog?.probe(probe.host, 'ok', probe.bytesPerMs * 1000)
             }
-            spreadJobsAcrossSources(jobs, probes)
-            bestProbeBps = Math.max(...probes.map((p) => p.bytesPerMs * 1000))
+            // 实测（0.60.84）：把文件轮转分给较慢的镜像反而拖慢整体
+            // （媒体镜像 43 KB/s vs 主镜像 133–830 KB/s）。仍按速度排序：
+            // 每个文件都先走最快线路，多线路只在单文件分片时叠加带宽。
+            for (const job of jobs) job.urls = sortUrlsBySourceSpeed(job.urls, probes)
           }
         } catch (error) {
           if (stageSignal.aborted || error instanceof CancellationError) {
@@ -529,11 +530,12 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
       let packProgressFloor = 0
       reportPack(downloadStage, 0, lastDetail)
       const downloadStartedAt = Date.now()
-      // 慢网络（CDN 限速）下收敛并发，避免 64 路把每条连接压到几十 KB/s。
-      const poolConcurrency = adaptiveConcurrency(options.concurrency, bestProbeBps)
       await runDownloadPool(jobs, {
-        concurrency: poolConcurrency,
-        hostConcurrency: Math.min(64, Math.max(16, poolConcurrency)),
+        // 实测（0.60.84）：按测速把并发收敛到 16 反而只有 2.34 MB/s，
+        // 而 0.60.82 保持 64 并发达到 4.83 MB/s——慢线路上多连接能叠加带宽，
+        // 因此不做"自适应降并发"，保持用户设置的高并发。
+        concurrency: options.concurrency,
+        hostConcurrency: Math.min(64, Math.max(32, options.concurrency)),
         signal: stageSignal,
         log: downloadLog,
         onProgress: (detail) => {

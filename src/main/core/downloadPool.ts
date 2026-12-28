@@ -26,6 +26,9 @@ function emptyDetail(totalFiles: number): DownloadDetail {
   return { current: 0, total: totalFiles, bytesDone: 0, bytesTotal: 0, speed: 0 }
 }
 
+/** 单文件失败后整批最多再补跑的轮数；慢线路尾部常见 1–2 个文件 stall。 */
+const MAX_DOWNLOAD_ROUNDS = 3
+
 export async function runDownloadPool(
   jobs: DownloadJob[],
   options: {
@@ -98,8 +101,6 @@ export async function runDownloadPool(
     )
   }
 
-  let cursor = 0
-  let firstError: unknown = null
   let bytesSinceEmit = 0
   let lastEmit = Date.now()
   let speedWindowStart = Date.now()
@@ -123,96 +124,131 @@ export async function runDownloadPool(
     }
   }
 
-  const workerCount = Math.max(1, Math.min(options.concurrency, pending.length || 1))
-  const workers = Array.from({ length: workerCount }, async () => {
-    while (true) {
-      if (firstError || options.signal.aborted) return
-      const index = cursor++
-      if (index >= pending.length) return
-      const job = pending[index]
-      const entry: DownloadActiveFile = {
-        label: job.label ?? basename(job.destination),
-        bytes: 0,
-        size: job.size ?? 0
+  // 单个文件失败不能终止整批：慢线路尾部常见 1–2 个文件 stall，
+  // 旧逻辑会立刻让全部 worker 退出，872MB 里差 250KB 也报整体失败。
+  // 改为「先跑完一轮 → 只对失败项换线重试，最多 MAX_DOWNLOAD_ROUNDS 轮」。
+  let round = 0
+  let queue: DownloadJob[] = pending
+  while (queue.length > 0 && round < MAX_DOWNLOAD_ROUNDS) {
+    if (options.signal.aborted) throw new CancellationError()
+    if (round > 0) {
+      for (const job of queue) {
+        if (job.urls.length > 1) job.urls = [...job.urls.slice(1), job.urls[0]]
       }
-      active.set(job.destination, entry)
-      let received = 0
-      let source = ''
-      let attempts = 1
-      const startedAt = Date.now()
-      const trace = (event: DownloadTraceEvent): void => {
-        if (event.type === 'retry' || event.type === 'stall' || event.type === 'slow-switch') {
-          attempts += 1
-        }
-        options.log?.event('trace', `${event.type} · ${event.message}`)
-      }
-      try {
-        await downloadFile(job.urls, job.destination, {
-          sha1: job.sha1,
-          size: job.size,
-          signal: options.signal,
-          hostConcurrency: options.hostConcurrency,
-          multiSource: job.multiSource,
-          onSource: (value) => {
-            source = value
-          },
-          trace,
-          onBytes: (bytes) => {
-            received += bytes
-            entry.bytes += bytes
-            onBytes(bytes)
-          }
-        })
-        let downloadedSize = job.size
-        if (downloadedSize == null) {
-          try {
-            downloadedSize = (await fs.stat(job.destination)).size
-          } catch {
-            downloadedSize = 0
-          }
-        }
-        active.delete(job.destination)
-        detail.bytesDone = Math.max(0, detail.bytesDone + downloadedSize - received)
-        detail.current++
-        detail.bytesTotal = Math.max(detail.bytesTotal, detail.bytesDone)
-        const host =
-          source === 'cache'
-            ? '本地缓存'
-            : source === 'resume'
-              ? '断点续传'
-              : source === 'multi'
-                ? '多线路'
-                : source
-                  ? hostOfDownloadUrl(source)
-                  : hostOfDownloadUrl(job.urls[0] ?? '')
-        options.log?.recordFile({
-          label: entry.label,
-          host,
-          bytes: downloadedSize ?? 0,
-          ms: Date.now() - startedAt,
-          attempts
-        })
-        emit()
-      } catch (err) {
-        active.delete(job.destination)
-        detail.bytesDone = Math.max(0, detail.bytesDone - received)
-        if (options.signal.aborted) return
-        const host = source ? hostOfDownloadUrl(source) : hostOfDownloadUrl(job.urls[0] ?? '')
-        options.log?.recordFailure(entry.label, host, err instanceof Error ? err.message : String(err))
-        firstError = err
-        return
-      }
+      options.log?.event(
+        'retry-round',
+        `第 ${round + 1} 轮重试 ${queue.length} 个失败文件（已轮换线路顺序）`
+      )
+      await new Promise((resolve) => setTimeout(resolve, 500 * round))
     }
-  })
 
-  await Promise.all(workers)
-  if (options.signal.aborted) throw new CancellationError()
+    let cursor = 0
+    const roundFailures: DownloadJob[] = []
+    const workerCount = Math.max(1, Math.min(options.concurrency, queue.length))
+    const workers = Array.from({ length: workerCount }, async () => {
+      while (true) {
+        if (options.signal.aborted) return
+        const index = cursor++
+        if (index >= queue.length) return
+        const job = queue[index]
+        const entry: DownloadActiveFile = {
+          label: job.label ?? basename(job.destination),
+          bytes: 0,
+          size: job.size ?? 0
+        }
+        active.set(job.destination, entry)
+        let received = 0
+        let source = ''
+        let attempts = 1
+        const startedAt = Date.now()
+        const trace = (event: DownloadTraceEvent): void => {
+          if (event.type === 'retry' || event.type === 'stall' || event.type === 'slow-switch') {
+            attempts += 1
+          }
+          options.log?.event('trace', `${event.type} · ${event.message}`)
+        }
+        try {
+          await downloadFile(job.urls, job.destination, {
+            sha1: job.sha1,
+            size: job.size,
+            signal: options.signal,
+            hostConcurrency: options.hostConcurrency,
+            multiSource: job.multiSource,
+            onSource: (value) => {
+              source = value
+            },
+            trace,
+            onBytes: (bytes) => {
+              received += bytes
+              entry.bytes += bytes
+              onBytes(bytes)
+            }
+          })
+          let downloadedSize = job.size
+          if (downloadedSize == null) {
+            try {
+              downloadedSize = (await fs.stat(job.destination)).size
+            } catch {
+              downloadedSize = 0
+            }
+          }
+          active.delete(job.destination)
+          detail.bytesDone = Math.max(0, detail.bytesDone + downloadedSize - received)
+          detail.current++
+          detail.bytesTotal = Math.max(detail.bytesTotal, detail.bytesDone)
+          const host =
+            source === 'cache'
+              ? '本地缓存'
+              : source === 'resume'
+                ? '断点续传'
+                : source === 'multi'
+                  ? '多线路'
+                  : source
+                    ? hostOfDownloadUrl(source)
+                    : hostOfDownloadUrl(job.urls[0] ?? '')
+          options.log?.recordFile({
+            label: entry.label,
+            host,
+            bytes: downloadedSize ?? 0,
+            ms: Date.now() - startedAt,
+            attempts
+          })
+          emit()
+        } catch (err) {
+          active.delete(job.destination)
+          detail.bytesDone = Math.max(0, detail.bytesDone - received)
+          if (options.signal.aborted) return
+          const host = source ? hostOfDownloadUrl(source) : hostOfDownloadUrl(job.urls[0] ?? '')
+          options.log?.recordFailure(entry.label, host, err instanceof Error ? err.message : String(err))
+          // 记入本轮失败清单，留给下一轮换线路重试；不再中止整批。
+          roundFailures.push(job)
+          return
+        }
+      }
+    })
+
+    await Promise.all(workers)
+    if (options.signal.aborted) throw new CancellationError()
+    queue = roundFailures
+    round += 1
+  }
 
   active.clear()
   detail.speed = 0
-  detail.current = detail.total
-  if (detail.bytesTotal > 0) detail.bytesDone = detail.bytesTotal
+  if (queue.length === 0 && detail.bytesTotal > 0) {
+    detail.bytesDone = detail.bytesTotal
+    detail.current = detail.total
+  }
   emit()
-  if (firstError) throw firstError
+  if (queue.length > 0) {
+    const names = queue
+      .slice(0, 5)
+      .map((job) => job.label ?? basename(job.destination))
+      .join('、')
+    throw new Error(
+      `仍有 ${queue.length} 个文件下载失败（已重试 ${MAX_DOWNLOAD_ROUNDS} 轮）：${names}${queue.length > 5 ? ' 等' : ''}。` +
+        `已完成 ${detail.current}/${detail.total} 个文件，重新开始安装会从断点继续，只需补这几个文件。`
+    )
+  }
   return { detail }
 }
