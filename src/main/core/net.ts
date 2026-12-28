@@ -16,6 +16,9 @@ setGlobalDispatcher(
   new Agent({
     connections: 64,
     pipelining: 1,
+    // ForgeCDN/BMCLAPI 支持 HTTP/2：单连接多路复用，省掉每文件握手与队头阻塞。
+    // 不支持 h2 的源（如 mcimirror）经 ALPN 自动回退 HTTP/1.1。
+    allowH2: true,
     keepAliveTimeout: 10_000,
     keepAliveMaxTimeout: 60_000,
     // 部分设备/运营商的 IPv6 路由是坏的：连接会一直挂到超时，表现为大量 0 B 卡死。
@@ -1172,7 +1175,17 @@ async function downloadFileMultiSource(
   const segmentPath = (index: number): string => `${part}.seg${index}`
   const dead = new Set<number>()
   const groupAbort = new AbortController()
-  const slowBps = throttledLink ? 0 : (options.slowSegmentBps ?? MULTI_SLOW_BPS)
+  let slowBps = throttledLink ? 0 : (options.slowSegmentBps ?? MULTI_SLOW_BPS)
+  // 熔断：初始测速可能偏乐观，开跑后才发现两条线路都被限速。
+  // 换源/停滞累计到阈值就停止"慢就换源"，避免在同样慢的源之间重置进度空转。
+  let switchEvents = 0
+  const tripBreaker = (): void => {
+    switchEvents += 1
+    if (slowBps > 0 && switchEvents >= 8) {
+      slowBps = 0
+      console.info('[net] 换源/停滞过多，判定线路整体被限速：停止慢速换源，仅保留停滞兜底')
+    }
+  }
   if (throttledLink) {
     console.info(
       `[net] 线路被限速（最快 ${Math.round(bestKnownSpeed / 1024)}KB/s）：改用少量大分片并停止慢速换源`
@@ -1349,6 +1362,7 @@ async function downloadFileMultiSource(
                   host: hostOf(source.url) ?? '未知线路',
                   message
                 })
+                tripBreaker()
                 callback(
                   new NetworkError(
                     `分片速度过慢（${Math.max(1, Math.round(speed / 1024))} KB/s），切换线路`,
@@ -1397,6 +1411,7 @@ async function downloadFileMultiSource(
           )}s，切换线路`
           console.warn(`[net] ${message}`)
           options.trace?.({ type: 'stall', host: hostOf(source.url) ?? '未知线路', message })
+          tripBreaker()
         }
         if (slowAborted || stalled) {
           // 慢速/卡死线路降权，并把剩余区间交给当前更快的存活线路。

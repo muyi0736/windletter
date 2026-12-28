@@ -26,7 +26,7 @@ import { adaptiveConcurrency, CancellationError } from './net'
 import { cleanupFailedPackVersions, listVersionFolderNames } from './packCleanup'
 import { collectPackReuseRoots, reuseLocalPackFiles } from './packReuse'
 import { invalidateVersionCache } from './versions'
-import { formatSourceProbe, probePackSources, sortUrlsBySourceSpeed } from './packSources'
+import { formatSourceProbe, probePackSources, spreadJobsAcrossSources } from './packSources'
 import { DownloadLogSession } from './downloadLog'
 import { emptyDetail, type TaskProgress } from './progress'
 import { modrinthFileCandidates } from './source'
@@ -39,7 +39,7 @@ const MAX_INDEX_BYTES = 8 * 1024 * 1024
 const MAX_ENTRY_BYTES = 512 * 1024 * 1024
 const MAX_OVERRIDE_BYTES = 2 * 1024 * 1024 * 1024
 /** 整合包内 ≥8 MB 的文件启用镜像/官方双线路与尾段细分。 */
-const PACK_MULTI_SOURCE_MIN_BYTES = 8 * 1024 * 1024
+const PACK_MULTI_SOURCE_MIN_BYTES = 4 * 1024 * 1024
 
 interface MrpackFile {
   path?: string
@@ -512,7 +512,7 @@ export async function importModpack(options: ImportModpackOptions): Promise<Impo
             for (const probe of probes) {
               downloadLog?.probe(probe.host, 'ok', probe.bytesPerMs * 1000)
             }
-            for (const job of jobs) job.urls = sortUrlsBySourceSpeed(job.urls, probes)
+            spreadJobsAcrossSources(jobs, probes)
             bestProbeBps = Math.max(...probes.map((p) => p.bytesPerMs * 1000))
           }
         } catch (error) {

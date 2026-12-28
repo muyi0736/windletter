@@ -74,6 +74,41 @@ export function sortUrlsBySourceSpeed(urls: string[], probes: PackSourceProbe[])
   })
 }
 
+/**
+ * 把整批文件按测速权重轮转分配到各条线路，而不是全部压到"最快"的一条。
+ * 每条镜像是独立服务、各有带宽上限；全压一条时总带宽=单服务上限，
+ * 慢设备上另一条镜像的带宽被完全闲置。轮转后总带宽≈各线路之和，任何设备都受益。
+ * 仍保留完整候选列表作兜底：主线路失败/停滞时按速度序换源。
+ */
+export function spreadJobsAcrossSources(jobs: SourceJob[], probes: PackSourceProbe[]): void {
+  if (probes.length < 2) return
+  const rank = new Map(probes.map((probe, index) => [probe.origin, index]))
+  const weights = probes.map((probe) => Math.max(1, probe.bytesPerMs))
+  const served = probes.map(() => 0)
+  for (const job of jobs) {
+    let best = -1
+    let bestRatio = Number.POSITIVE_INFINITY
+    for (let index = 0; index < probes.length; index += 1) {
+      if (!job.urls.some((url) => originOf(url) === probes[index].origin)) continue
+      const ratio = served[index] / weights[index]
+      if (ratio < bestRatio - 1e-9) {
+        bestRatio = ratio
+        best = index
+      }
+    }
+    if (best < 0) continue
+    served[best] += 1
+    const primary = probes[best].origin
+    job.urls = [...job.urls].sort((left, right) => {
+      const lo = originOf(left) ?? ''
+      const ro = originOf(right) ?? ''
+      const lp = lo === primary ? -1 : (rank.get(lo) ?? Number.MAX_SAFE_INTEGER)
+      const rp = ro === primary ? -1 : (rank.get(ro) ?? Number.MAX_SAFE_INTEGER)
+      return lp - rp
+    })
+  }
+}
+
 export function formatSourceProbe(probes: PackSourceProbe[]): string {
   return probes
     .map((probe) => `${probe.host} ${probe.mbps.toFixed(1)} MB/s`)
