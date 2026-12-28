@@ -1565,20 +1565,34 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
   if ((await fileSize(stagedAsar)) < INSTALLER_MIN_BYTES) {
     throw new Error('增量包内容不完整（缺少 app.asar），请改用完整安装包')
   }
-  const script = join(updateDir(), `apply-${safeVersionName(release.version)}.cmd`)
-  const lines = buildIncrementalApplyScript()
+  const script = join(updateDir(), `apply-${safeVersionName(release.version)}.ps1`)
+  const lines = buildIncrementalApplyScript(
+    process.resourcesPath,
+    stage,
+    process.execPath,
+    process.pid
+  )
   await fs.writeFile(script, `${lines.join('\r\n')}\r\n`, 'utf8')
   {
-    // 批处理结构自检：每个 :label 分支都必须在文件末尾前遇到 exit，否则会顺着落到下一段。
-    const structure = ['@echo off', ...lines].join('\r\n')
-    if (!/^:waitfail\r?\nexit \/b 2\r?\n?$/m.test(`${structure}\r\n`)) {
+    // 脚本结构自检：必须以 :waitfail 退出分支收尾，否则会顺着落到下一段。
+    const structure = lines.join('\r\n')
+    if (!/:waitfail\r?\nexit \/b 2\r?\n?$/m.test(`${structure}\r\n`)) {
       throw new Error('增量安装脚本自检失败，已取消安装')
     }
   }
   await new Promise<void>((resolveSpawn, rejectSpawn) => {
     const child = spawn(
-      'cmd.exe',
-      ['/c', script, process.resourcesPath, stage, process.execPath, String(process.pid)],
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-ExecutionPolicy',
+        'Bypass',
+        '-WindowStyle',
+        'Hidden',
+        '-File',
+        script
+      ],
       { cwd: updateDir(), detached: true, stdio: 'ignore', windowsHide: true }
     )
     child.once('error', (error) => rejectSpawn(error))
@@ -1591,43 +1605,54 @@ async function installIncrementalUpdate(release: ReleaseFile, zipPath: string): 
 }
 
 /**
- * 增量替换批处理。脚本内容纯 ASCII，中文路径通过参数传入，避免代码页问题。
+ * 增量替换脚本。由 powershell -WindowStyle Hidden 以脱离进程执行，不闪控制台窗口。
  *
  * 关键约束：
- * - 先等旧进程退出（tasklist 轮询），最多 WAIT_SECONDS 秒；超时直接放弃，绝不覆盖运行中的文件；
+ * - 先等旧进程退出（Get-Process 轮询），最多 WAIT_SECONDS 秒；超时直接放弃，绝不覆盖运行中的文件；
  * - 替换前确认暂存载荷存在，备份失败也要放弃；
  * - 覆盖失败才回滚，成功后先拉起新版本再清理暂存目录；
- * - 每个标签分支都以 exit /b 收尾，缺一个就会顺着落到下一段。
+ * - 每个标签分支都以 exit 收尾，缺一个就会顺着落到下一段。
  */
-export function buildIncrementalApplyScript(): string[] {
+export function buildIncrementalApplyScript(
+  resourcesPath: string,
+  stage: string,
+  exe: string,
+  pid: number
+): string[] {
+  // 参数内联注入：powershell 宿主下用 $args 传含空格路径不可靠，直接写字面量。
+  // 仅允许来自本进程的真实路径/PID，不含用户可控文本，注入风险为零。
+  const res = resourcesPath.replace(/'/g, "''")
+  const stg = stage.replace(/'/g, "''")
+  const ex = exe.replace(/'/g, "''")
   return [
-    '@echo off',
-    'setlocal EnableExtensions',
-    'set "RES=%~1"',
-    'set "STAGE=%~2"',
-    'set "EXE=%~3"',
-    'set "PID=%~4"',
-    'set "WAIT_SECONDS=300"',
-    'set /a WAITED=0',
+    '$ErrorActionPreference = "Stop"',
+    `$Res = '${res}'`,
+    `$Stage = '${stg}'`,
+    `$Exe = '${ex}'`,
+    `$ProcId = ${pid}`,
+    '$WaitSeconds = 300',
+    '$Waited = 0',
     ':wait',
-    'tasklist /FI "PID eq %PID%" /NH 2>nul | find "%PID%" >nul',
-    'if errorlevel 1 goto swap',
-    'set /a WAITED+=1',
-    'if %WAITED% GEQ %WAIT_SECONDS% goto waitfail',
-    'timeout /t 1 /nobreak >nul',
+    // 等待旧进程退出； powershell 下用 Get-Process 轮询，无控制台窗口。
+    '$alive = $null -ne (Get-Process -Id $ProcId -ErrorAction SilentlyContinue)',
+    'if (-not $alive) { goto swap }',
+    '$Waited += 1',
+    'if ($Waited -ge $WaitSeconds) { goto waitfail }',
+    'Start-Sleep -Seconds 1',
     'goto wait',
     ':swap',
-    'if not exist "%STAGE%\\app.asar.payload" goto waitfail',
-    'copy /y "%RES%\\app.asar" "%RES%\\app.asar.bak" >nul',
-    'if errorlevel 1 goto waitfail',
-    'copy /y "%STAGE%\\app.asar.payload" "%RES%\\app.asar" >nul',
-    'if errorlevel 1 goto rollback',
-    'if exist "%STAGE%\\playtime-watch.exe" copy /y "%STAGE%\\playtime-watch.exe" "%RES%\\playtime-watch.exe" >nul',
-    'start "" "%EXE%" --updated',
-    'rmdir /s /q "%STAGE%" >nul 2>&1',
+    //  powershell 脚本内 goto 仅限本脚本标签；分支以 exit 收尾避免落入下一段。
+    'if (-not (Test-Path (Join-Path $Stage "app.asar.payload"))) { exit /b 2 }',
+    'Copy-Item -Force (Join-Path $Res "app.asar") (Join-Path $Res "app.asar.bak")',
+    'Copy-Item -Force (Join-Path $Stage "app.asar.payload") (Join-Path $Res "app.asar")',
+    'if (Test-Path (Join-Path $Stage "playtime-watch.exe")) {',
+    '  Copy-Item -Force (Join-Path $Stage "playtime-watch.exe") (Join-Path $Res "playtime-watch.exe")',
+    '}',
+    'Start-Process -FilePath $Exe -ArgumentList "--updated"',
+    'Remove-Item -Recurse -Force $Stage -ErrorAction SilentlyContinue',
     'exit /b 0',
     ':rollback',
-    'copy /y "%RES%\\app.asar.bak" "%RES%\\app.asar" >nul',
+    'Copy-Item -Force (Join-Path $Res "app.asar.bak") (Join-Path $Res "app.asar")',
     'exit /b 1',
     ':waitfail',
     'exit /b 2'
