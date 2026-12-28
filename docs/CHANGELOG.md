@@ -2,12 +2,13 @@
 
 [返回 README](../README.md)
 
-当前项目版本 0.60.94（待发布 GitHub Release v0.60.94；上一公开版为 v0.60.93）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
+当前项目版本 0.60.95（待发布 GitHub Release v0.60.95；上一公开版为 v0.60.94）。最新公开安装包见 [GitHub Releases](https://github.com/muyi0736/windletter/releases/latest)。
 
 > 本文件保留各版本的功能说明与实测记录，方便回溯；README 只保留当前能力概览。记录按写入时的原文保存，顺序不完全按版本排列。
 
 ## 近期重点
 
+- **0.60.95 · 增量更新验证版** — 内容与 0.60.94 相同（仅版本号变化），恢复增量发布。用于验证 0.60.94（wscript 宿主）→ 0.60.95 的增量链路：下载 `incremental-0.60.95.zip` → 写 stage/PS1/VBS → wscript 隐藏拉起 PowerShell 并写 started 标记 → 启动器确认后退出 → 等待进程退出 → 备份并替换 app.asar → 拉起 0.60.95 → 启动后清理备份与暂存。若失败，`%APPDATA%\…\cache\updates\apply-0.60.95.log` 会有逐步记录。0.60.92/0.60.93 仍请用完整安装包。
 - **0.60.94 · 增量脚本宿主改为 wscript（真正修复"脚本未能启动"）** — 0.60.92 的握手超时证明了：脚本文件已写入（BOM/路径/语法都对），但 20 秒内没有 started 标记。用与 Electron 相同的 spawn 参数做对比实验定位到根因：**`detached: true` 时 spawn 的 powershell.exe 根本不会执行脚本**（非 detached 正常；detached+windowsHide/-WindowStyle Hidden 全部失败；detached cmd 再拉 powershell 也失败），因为 detached 在 Windows 上是无控制台的 DETACHED_PROCESS，PowerShell 会挂起。修复：改用 **wscript.exe**（GUI 子系统、本身无控制台）以 `sh.Run "powershell … -File apply-*.ps1", 0, False` 隐藏拉起 PowerShell；VBS 用 UTF-16LE+BOM 写出避免中文路径乱码。端到端实测通过：wscript→PowerShell→started 标记→备份→替换（中文安装目录）。另含 0.60.93 的更新包复用、/D 安装目录、源测速。**注意**：0.60.92/0.60.93 的 updater 仍是坏的 detached spawn，它们升级请走完整安装包；0.60.94 起增量才可用。
 - **0.60.93 · 更新包复用 + 安装到原目录 + 源测速** — 本机实测 0.60.92 完整包（124,045,919 B，SHA-256 与清单一致）早已下载完成，但 23:52 重启后启动器又从头下了一遍（.part ≈74MB @36KB/s，github 直连；ghfast.top 域名解析失败）。修复：① `downloadLauncherUpdate` 开始前若目标文件已存在、大小一致且 **SHA-256 匹配**则直接进入 ready，不再重下；不匹配则删掉重下；② 完整包静默安装补 `/D=<当前安装目录>`（NSIS 要求最后参数不加引号），否则会装到默认的 `%LOCALAPPDATA%\Programs\windletter-launcher` 而不是用户原位（实测如此）；③ 下载前对候选源（api 资产/ghfast/gh-proxy/github）做 256KB 小流量测速并排序，快的在前。另：现场手动 /S 卸载旧版后安装成功，旧版卸载器返回 2 的弹窗问题仍属 NSIS 上游行为，失败后请手动卸载再装。恢复增量发布（0.60.92 含握手+BOM，可验证 0.60.92→0.60.93）。验证：tsc 0 错误、单测 92/92、build 通过。
 - **0.60.92 · 增量更新握手：等安装脚本真正启动后再退出** — 在用户本机实测 0.60.90→0.60.91：界面显示「更新已就绪 100% SHA-256 通过」；点「安装并重启」后 `incremental-0.60.91.zip`、`stage-0.60.91/`、`apply-0.60.91.ps1` 都已生成，脚本**带 UTF-8 BOM、中文路径正确、语法正确**（手动执行 exit 0，成功把 asar 换到 0.60.91 并正常启动）。但自动流程里旧进程退出后 asar **并未被替换**——刚 spawn 的 PowerShell 还没进入等待循环就随父进程退出被清理。修复：脚本第一行先写 `apply-<ver>.started` 标记与 `apply-<ver>.log` 逐步日志；主进程轮询等到 started 标记（最多 20 秒）才调用 `quitForUpdate()`，超时则报错「增量安装脚本未能启动」而不退出。真实中文路径端到端实测通过（started→old exited→backup→asar replaced→new version launched→done）。因 0.60.91 自身没有握手逻辑，**0.60.92 仅发完整安装包**，0.60.92 装好后再恢复增量验证。
